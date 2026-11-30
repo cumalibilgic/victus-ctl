@@ -19,7 +19,10 @@ const CLOSE_GRACE: Duration = Duration::from_millis(4500);
 
 unsafe extern "system" fn handler(event: u32) -> BOOL {
     STOP.store(true, Ordering::SeqCst);
-    if matches!(event, CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT) {
+    if matches!(
+        event,
+        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+    ) {
         // The process ends as soon as this returns: wait for the main thread
         // to finish restoring the fans.
         let start = Instant::now();

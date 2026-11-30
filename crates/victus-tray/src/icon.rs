@@ -68,7 +68,13 @@ pub fn make(disc: Rgb, hub: Rgb) -> Option<HICON> {
         // With a 32-bit colour bitmap the alpha channel wins; the mask only has to exist.
         let mask_bits = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
         let mask = CreateBitmap(size, size, 1, 1, Some(mask_bits.as_ptr() as _));
-        let info = ICONINFO { fIcon: TRUE, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let info = ICONINFO {
+            fIcon: TRUE,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        };
         let icon = CreateIconIndirect(&info).ok();
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());

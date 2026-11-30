@@ -102,7 +102,14 @@ pub fn install() -> Result<(), String> {
     bytes.extend(xml.encode_utf16().flat_map(|u| u.to_le_bytes()));
     let tmp = std::env::temp_dir().join(format!("victus-tray-task-{}.xml", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    let r = schtasks(&["/Create", "/TN", TASK_NAME, "/XML", &tmp.to_string_lossy(), "/F"]);
+    let r = schtasks(&[
+        "/Create",
+        "/TN",
+        TASK_NAME,
+        "/XML",
+        &tmp.to_string_lossy(),
+        "/F",
+    ]);
     let _ = std::fs::remove_file(&tmp);
     r.map(|_| ())
 }

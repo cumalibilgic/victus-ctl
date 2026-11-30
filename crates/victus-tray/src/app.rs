@@ -47,7 +47,15 @@ pub struct App<T: Transport> {
 
 impl<T: Transport> App<T> {
     pub fn new(dev: Victus<T>, dry_run: bool) -> Self {
-        Self { dev, fan: FanMode::Auto, speeds: None, gpu: None, last_error: None, dry_run, autostart: None }
+        Self {
+            dev,
+            fan: FanMode::Auto,
+            speeds: None,
+            gpu: None,
+            last_error: None,
+            dry_run,
+            autostart: None,
+        }
     }
 
     fn fail(&mut self, what: &str, e: &Error) {
@@ -133,9 +141,17 @@ impl<T: Transport> App<T> {
         };
         self.refresh();
         if !self.dry_run && self.gpu != Some(written) {
-            let got = self.gpu.map_or("nothing".into(), |g| format!("{:?}", g.to_bytes()));
-            self.last_error = Some(format!("GPU read-back mismatch: wrote {:?}, read {got}", written.to_bytes()));
-            log::line(&format!("ERROR {}", self.last_error.as_deref().unwrap_or_default()));
+            let got = self
+                .gpu
+                .map_or("nothing".into(), |g| format!("{:?}", g.to_bytes()));
+            self.last_error = Some(format!(
+                "GPU read-back mismatch: wrote {:?}, read {got}",
+                written.to_bytes()
+            ));
+            log::line(&format!(
+                "ERROR {}",
+                self.last_error.as_deref().unwrap_or_default()
+            ));
         }
     }
 
@@ -209,7 +225,10 @@ mod tests {
         let mut app = App::new(Victus::new(&m), false);
         app.refresh();
         assert!(m.requests().iter().all(|r| !r.is_write()));
-        assert_eq!(app.tooltip(), "victus\nCPU 2500 / GPU 2800 RPM\nFan auto | GPU balanced");
+        assert_eq!(
+            app.tooltip(),
+            "victus\nCPU 2500 / GPU 2800 RPM\nFan auto | GPU balanced"
+        );
     }
 
     #[test]
@@ -233,7 +252,10 @@ mod tests {
         // (FAN_HELD is process-global and tests run in parallel, so it is not asserted here.)
         // set (trigger, max on), read-back (0x2D, 0x21), keep-alive (trigger, max on),
         // release (trigger, max off, speed 0).
-        assert_eq!(types(&m), [0x10, 0x27, 0x2D, 0x21, 0x10, 0x27, 0x10, 0x27, 0x2E]);
+        assert_eq!(
+            types(&m),
+            [0x10, 0x27, 0x2D, 0x21, 0x10, 0x27, 0x10, 0x27, 0x2E]
+        );
     }
 
     #[test]

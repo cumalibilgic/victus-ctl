@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
-use windows::core::{Interface, BSTR, HSTRING, IUnknown, PCWSTR};
+use windows::core::{IUnknown, Interface, BSTR, HSTRING, PCWSTR};
 use windows::Win32::Foundation::RPC_E_TOO_LATE;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoInitializeSecurity, CoSetProxyBlanket, CoUninitialize,
@@ -26,9 +26,8 @@ use windows::Win32::System::Variant::{
     VT_UNKNOWN,
 };
 use windows::Win32::System::Wmi::{
-    IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices,
-    WbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE,
-    WBEM_INFINITE,
+    IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WbemLocator,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_INFINITE,
 };
 
 use crate::protocol::{Error, Request, Response, Transport, SIGN};
@@ -40,7 +39,10 @@ const WBEM_E_ACCESS_DENIED: i32 = 0x8004_1003_u32 as i32;
 
 fn wmi_err(context: impl Into<String>) -> impl FnOnce(windows::core::Error) -> Error {
     let context = context.into();
-    move |e| Error::Transport { context: format!("{context}: {}", e.message()), hresult: Some(e.code().0) }
+    move |e| Error::Transport {
+        context: format!("{context}: {}", e.message()),
+        hresult: Some(e.code().0),
+    }
 }
 
 /// Owns a `VARIANT` and releases whatever it holds on drop.
@@ -75,7 +77,10 @@ impl OwnedVariant {
         unsafe {
             let psa = SafeArrayCreateVector(VT_UI1, 0, data.len() as u32);
             if psa.is_null() {
-                return Err(Error::Transport { context: "SafeArrayCreateVector failed".into(), hresult: None });
+                return Err(Error::Transport {
+                    context: "SafeArrayCreateVector failed".into(),
+                    hresult: None,
+                });
             }
             // Owned by the variant from here on, so VariantClear frees it.
             let mut var = VARIANT::default();
@@ -135,7 +140,10 @@ impl OwnedVariant {
             return Ok(None);
         }
         if vt != VARENUM(VT_ARRAY.0 | VT_UI1.0) {
-            return Err(Error::Transport { context: format!("expected uint8[] but got VARTYPE {:#x}", vt.0), hresult: None });
+            return Err(Error::Transport {
+                context: format!("expected uint8[] but got VARTYPE {:#x}", vt.0),
+                hresult: None,
+            });
         }
         unsafe {
             let psa = self.0.Anonymous.Anonymous.Anonymous.parray;
@@ -158,12 +166,21 @@ impl OwnedVariant {
 
     fn as_object(&self) -> Result<IWbemClassObject, Error> {
         if self.vt() != VT_UNKNOWN {
-            return Err(Error::Transport { context: format!("expected embedded object but got VARTYPE {:#x}", self.vt().0), hresult: None });
+            return Err(Error::Transport {
+                context: format!(
+                    "expected embedded object but got VARTYPE {:#x}",
+                    self.vt().0
+                ),
+                hresult: None,
+            });
         }
         unsafe {
             match &*self.0.Anonymous.Anonymous.Anonymous.punkVal {
                 Some(unk) => unk.cast().map_err(wmi_err("cast to IWbemClassObject")),
-                None => Err(Error::Transport { context: "embedded object is null".into(), hresult: None }),
+                None => Err(Error::Transport {
+                    context: "embedded object is null".into(),
+                    hresult: None,
+                }),
             }
         }
     }
@@ -296,9 +313,12 @@ impl WmiTransport {
             let mut sig: Option<IWbemClassObject> = None;
             let h = HSTRING::from(method);
             unsafe {
-                self.inner
-                    .method_class
-                    .GetMethod(PCWSTR(h.as_ptr()), 0, &mut sig, std::ptr::null_mut())
+                self.inner.method_class.GetMethod(
+                    PCWSTR(h.as_ptr()),
+                    0,
+                    &mut sig,
+                    std::ptr::null_mut(),
+                )
             }
             .map_err(wmi_err(format!("GetMethod({method})")))?;
             let sig = sig.ok_or_else(|| Error::Transport {
@@ -307,16 +327,26 @@ impl WmiTransport {
             })?;
             cache.insert(method, sig);
         }
-        unsafe { cache[method].SpawnInstance(0) }.map_err(wmi_err(format!("SpawnInstance({method} in-params)")))
+        unsafe { cache[method].SpawnInstance(0) }
+            .map_err(wmi_err(format!("SpawnInstance({method} in-params)")))
     }
 }
 
 unsafe fn get_object(services: &IWbemServices, path: &str) -> Result<IWbemClassObject, Error> {
     let mut obj: Option<IWbemClassObject> = None;
     services
-        .GetObject(&BSTR::from(path), WBEM_GENERIC_FLAG_TYPE(0), None::<&IWbemContext>, Some(&mut obj), None)
+        .GetObject(
+            &BSTR::from(path),
+            WBEM_GENERIC_FLAG_TYPE(0),
+            None::<&IWbemContext>,
+            Some(&mut obj),
+            None,
+        )
         .map_err(wmi_err(format!("GetObject({path})")))?;
-    obj.ok_or_else(|| Error::Transport { context: format!("GetObject({path}) returned nothing"), hresult: None })
+    obj.ok_or_else(|| Error::Transport {
+        context: format!("GetObject({path}) returned nothing"),
+        hresult: None,
+    })
 }
 
 unsafe fn find_instance(services: &IWbemServices) -> Result<(BSTR, String), Error> {
@@ -340,14 +370,20 @@ unsafe fn find_instance(services: &IWbemServices) -> Result<(BSTR, String), Erro
         if hr.0 == WBEM_E_ACCESS_DENIED {
             return Err(Error::NoInstance);
         }
-        return Err(Error::Transport { context: format!("enumerating {CLASS}"), hresult: Some(hr.0) });
+        return Err(Error::Transport {
+            context: format!("enumerating {CLASS}"),
+            hresult: Some(hr.0),
+        });
     }
     let Some(obj) = objs[0].take().filter(|_| returned == 1) else {
         return Err(Error::NoInstance);
     };
     let path = get(&obj, "__RELPATH")?
         .as_string()
-        .ok_or_else(|| Error::Transport { context: "instance has no __RELPATH".into(), hresult: None })?;
+        .ok_or_else(|| Error::Transport {
+            context: "instance has no __RELPATH".into(),
+            hresult: None,
+        })?;
     let name = get(&obj, "InstanceName")?.as_string().unwrap_or_default();
     Ok((BSTR::from(path), name))
 }
@@ -359,10 +395,18 @@ impl Transport for WmiTransport {
 
         let data_in = unsafe { i.data_in_class.SpawnInstance(0) }
             .map_err(wmi_err("SpawnInstance(hpqBDataIn)"))?;
-        put(&data_in, "InstanceName", &OwnedVariant::bstr(&i.instance_name))?;
+        put(
+            &data_in,
+            "InstanceName",
+            &OwnedVariant::bstr(&i.instance_name),
+        )?;
         put(&data_in, "Sign", &OwnedVariant::bytes(&SIGN)?)?;
         put(&data_in, "Command", &OwnedVariant::i4(req.command() as i32))?;
-        put(&data_in, "CommandType", &OwnedVariant::i4(req.command_type() as i32))?;
+        put(
+            &data_in,
+            "CommandType",
+            &OwnedVariant::i4(req.command_type() as i32),
+        )?;
         put(&data_in, "Size", &OwnedVariant::i4(req.size() as i32))?;
         put(&data_in, "hpqBData", &OwnedVariant::bytes(req.data())?)?;
 
@@ -381,14 +425,22 @@ impl Transport for WmiTransport {
                 None,
             )
         }
-        .map_err(wmi_err(format!("ExecMethod({method}, type 0x{:02X})", req.command_type())))?;
+        .map_err(wmi_err(format!(
+            "ExecMethod({method}, type 0x{:02X})",
+            req.command_type()
+        )))?;
 
-        let out = out.ok_or_else(|| Error::Transport { context: format!("{method} returned no out-params"), hresult: None })?;
-        let out_data = get(&out, "OutData")?.as_object()?;
-        let rc = get(&out_data, "rwReturnCode")?.as_u32().ok_or_else(|| Error::Transport {
-            context: "OutData.rwReturnCode missing or not uint32".into(),
+        let out = out.ok_or_else(|| Error::Transport {
+            context: format!("{method} returned no out-params"),
             hresult: None,
         })?;
+        let out_data = get(&out, "OutData")?.as_object()?;
+        let rc = get(&out_data, "rwReturnCode")?
+            .as_u32()
+            .ok_or_else(|| Error::Transport {
+                context: "OutData.rwReturnCode missing or not uint32".into(),
+                hresult: None,
+            })?;
         // hpqBIOSInt0 has no Data property.
         let data = match get(&out_data, "Data") {
             Ok(v) => v.as_bytes()?.unwrap_or_default(),

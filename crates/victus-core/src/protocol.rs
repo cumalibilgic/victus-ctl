@@ -31,7 +31,13 @@ pub mod ct {
 
     /// Command types that only read state. Everything else is treated as a
     /// write (blocked by dry-run), including unknown types.
-    pub const READS: [u32; 5] = [FAN_COUNT, GPU_MODES_GET, FAN_MAX_GET, SYSTEM_DESIGN_DATA, FAN_SPEED_GET];
+    pub const READS: [u32; 5] = [
+        FAN_COUNT,
+        GPU_MODES_GET,
+        FAN_MAX_GET,
+        SYSTEM_DESIGN_DATA,
+        FAN_SPEED_GET,
+    ];
 
     pub fn is_read(command_type: u32) -> bool {
         READS.contains(&command_type)
@@ -102,7 +108,13 @@ impl Request {
                 data.len()
             )));
         }
-        Ok(Self { command, command_type, size, data, out })
+        Ok(Self {
+            command,
+            command_type,
+            size,
+            data,
+            out,
+        })
     }
 
     pub fn sign(&self) -> [u8; 4] {
@@ -187,11 +199,18 @@ pub enum Error {
     /// The BIOS answered with a non-zero `rwReturnCode`.
     Bios { command_type: u32, rc: u32 },
     /// The BIOS answered with fewer bytes than the command needs.
-    ShortResponse { command_type: u32, expected: usize, got: usize },
+    ShortResponse {
+        command_type: u32,
+        expected: usize,
+        got: usize,
+    },
     /// No `hpqBIntM` instance was found (usually: not running as administrator).
     NoInstance,
     /// COM/WMI failure.
-    Transport { context: String, hresult: Option<i32> },
+    Transport {
+        context: String,
+        hresult: Option<i32>,
+    },
 }
 
 impl fmt::Display for Error {
@@ -203,7 +222,11 @@ impl fmt::Display for Error {
                 "BIOS returned rc={rc} ({}) for command type 0x{command_type:02X}",
                 rc_name(*rc)
             ),
-            Error::ShortResponse { command_type, expected, got } => write!(
+            Error::ShortResponse {
+                command_type,
+                expected,
+                got,
+            } => write!(
                 f,
                 "command type 0x{command_type:02X}: expected at least {expected} bytes, got {got}"
             ),
@@ -211,10 +234,16 @@ impl fmt::Display for Error {
                 f,
                 "no hpqBIntM instance found in root\\wmi (run as administrator?)"
             ),
-            Error::Transport { context, hresult: Some(hr) } => {
+            Error::Transport {
+                context,
+                hresult: Some(hr),
+            } => {
                 write!(f, "{context} (HRESULT {:#010x})", *hr as u32)
             }
-            Error::Transport { context, hresult: None } => write!(f, "{context}"),
+            Error::Transport {
+                context,
+                hresult: None,
+            } => write!(f, "{context}"),
         }
     }
 }
@@ -253,11 +282,25 @@ mod tests {
 
     #[test]
     fn unknown_command_types_count_as_writes() {
-        for t in [ct::FAN_MAX_SET, ct::FAN_SPEED_SET, ct::GPU_MODES_SET, 0x1A, 0x29, 0x2F, 0x99] {
-            assert!(Request::new(t, 0, vec![], OutSize::B0).unwrap().is_write(), "{t:#x}");
+        for t in [
+            ct::FAN_MAX_SET,
+            ct::FAN_SPEED_SET,
+            ct::GPU_MODES_SET,
+            0x1A,
+            0x29,
+            0x2F,
+            0x99,
+        ] {
+            assert!(
+                Request::new(t, 0, vec![], OutSize::B0).unwrap().is_write(),
+                "{t:#x}"
+            );
         }
         for t in ct::READS {
-            assert!(!Request::new(t, 0, vec![], OutSize::B4).unwrap().is_write(), "{t:#x}");
+            assert!(
+                !Request::new(t, 0, vec![], OutSize::B4).unwrap().is_write(),
+                "{t:#x}"
+            );
         }
     }
 

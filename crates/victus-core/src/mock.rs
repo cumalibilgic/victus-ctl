@@ -23,15 +23,31 @@ impl MockTransport {
     /// Scripts a response; `data` is zero-padded to the method's output size,
     /// like the real `hpqBIOSInt*` methods.
     pub fn respond(mut self, command_type: u32, rc: u32, data: &[u8]) -> Self {
-        self.responses
-            .insert(command_type, (Response { rc, data: data.to_vec() }, true));
+        self.responses.insert(
+            command_type,
+            (
+                Response {
+                    rc,
+                    data: data.to_vec(),
+                },
+                true,
+            ),
+        );
         self
     }
 
     /// Scripts a response that is returned exactly as given (no padding).
     pub fn respond_exact(mut self, command_type: u32, rc: u32, data: &[u8]) -> Self {
-        self.responses
-            .insert(command_type, (Response { rc, data: data.to_vec() }, false));
+        self.responses.insert(
+            command_type,
+            (
+                Response {
+                    rc,
+                    data: data.to_vec(),
+                },
+                false,
+            ),
+        );
         self
     }
 
@@ -56,7 +72,10 @@ impl Transport for MockTransport {
 
         let Some((resp, pad)) = self.responses.get(&req.command_type()) else {
             // Unknown command type, as the BIOS would report it.
-            return Ok(Response { rc: 4, data: vec![] });
+            return Ok(Response {
+                rc: 4,
+                data: vec![],
+            });
         };
         let mut resp = resp.clone();
         if *pad && resp.data.len() < req.out().bytes() {

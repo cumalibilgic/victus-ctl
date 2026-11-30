@@ -77,7 +77,11 @@ mod win {
         --uninstall  Remove the login task";
 
     fn message_box(text: &str, error: bool) {
-        let style = if error { MB_ICONERROR } else { MB_ICONINFORMATION };
+        let style = if error {
+            MB_ICONERROR
+        } else {
+            MB_ICONINFORMATION
+        };
         unsafe { MessageBoxW(None, &HSTRING::from(text), w!("victus-tray"), MB_OK | style) };
     }
 
@@ -87,11 +91,15 @@ mod win {
 
     fn connect(dry_run: bool) -> Result<Dev, Error> {
         let t = WmiTransport::connect()?;
-        Ok(Victus::new(Gate::new(t, dry_run, |r, action| match action {
-            Action::Read => {}
-            Action::Sent => log::line(&format!("sent {r}")),
-            Action::Blocked => log::line(&format!("dry-run, NOT sent {r}")),
-        })))
+        Ok(Victus::new(Gate::new(
+            t,
+            dry_run,
+            |r, action| match action {
+                Action::Read => {}
+                Action::Sent => log::line(&format!("sent {r}")),
+                Action::Blocked => log::line(&format!("dry-run, NOT sent {r}")),
+            },
+        )))
     }
 
     /// Last-resort fan restore, used when the normal path is unavailable (panic).
@@ -116,7 +124,10 @@ mod win {
 
     fn copy_wide(dst: &mut [u16], s: &str) {
         let n = dst.len() - 1;
-        for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(n).chain(std::iter::repeat(0))) {
+        for (d, c) in dst
+            .iter_mut()
+            .zip(s.encode_utf16().take(n).chain(std::iter::repeat(0)))
+        {
             *d = c;
         }
         dst[n] = 0;
@@ -133,7 +144,9 @@ mod win {
 
     /// Adds (`add`) or updates the tray icon from the current state.
     fn sync_tray(hwnd: HWND, add: bool) {
-        let Some((tip, (disc, hub))) = with_app(|a| (a.tooltip(), a.icon_colors())) else { return };
+        let Some((tip, (disc, hub))) = with_app(|a| (a.tooltip(), a.icon_colors())) else {
+            return;
+        };
         let mut icon = ICON.get();
         if add || !matches!(icon, Some((_, d, h)) if d == disc && h == hub) {
             if let Some(new) = icon::make(disc, hub) {
@@ -141,7 +154,9 @@ mod win {
                     // Replaced below; destroy after the shell has the new one.
                     ICON.set(Some((new, disc, hub)));
                     update(hwnd, add, new, &tip);
-                    unsafe { let _ = DestroyIcon(old); }
+                    unsafe {
+                        let _ = DestroyIcon(old);
+                    }
                     return;
                 }
                 icon = Some((new, disc, hub));
@@ -204,7 +219,14 @@ mod win {
         // modal loop during which timers re-enter the window procedure.
         let Some((fan, gpu, speeds, err, dry, autostart_cached)) = with_app(|a| {
             a.refresh();
-            (a.fan, a.gpu_preset(), a.speeds, a.last_error.clone(), a.dry_run, a.autostart)
+            (
+                a.fan,
+                a.gpu_preset(),
+                a.speeds,
+                a.last_error.clone(),
+                a.dry_run,
+                a.autostart,
+            )
         }) else {
             return;
         };
@@ -229,20 +251,43 @@ mod win {
                 append(menu, 0, &format!("Error: {e}"), false, false);
             }
             separator(menu);
-            append(menu, ID_GPU_BALANCED, "GPU: Balanced", gpu == Some(GpuPreset::Balanced), true);
-            append(menu, ID_GPU_PERFORMANCE, "GPU: Performance", gpu == Some(GpuPreset::Performance), true);
+            append(
+                menu,
+                ID_GPU_BALANCED,
+                "GPU: Balanced",
+                gpu == Some(GpuPreset::Balanced),
+                true,
+            );
+            append(
+                menu,
+                ID_GPU_PERFORMANCE,
+                "GPU: Performance",
+                gpu == Some(GpuPreset::Performance),
+                true,
+            );
             separator(menu);
             append(menu, ID_FAN_AUTO, "Fan: Auto", fan == FanMode::Auto, true);
             append(menu, ID_FAN_MAX, "Fan: Max", fan == FanMode::Max, true);
             if let Ok(sub) = CreatePopupMenu() {
                 for (i, rpm) in MANUAL_PRESETS.iter().enumerate() {
-                    append(sub, ID_FAN_MANUAL0 + i, &format!("{rpm} RPM"), fan == FanMode::Manual(*rpm), true);
+                    append(
+                        sub,
+                        ID_FAN_MANUAL0 + i,
+                        &format!("{rpm} RPM"),
+                        fan == FanMode::Manual(*rpm),
+                        true,
+                    );
                 }
                 let label = match fan {
                     FanMode::Manual(rpm) => format!("Fan: Manual ({rpm} RPM, experimental)"),
                     _ => "Fan: Manual (experimental)".to_string(),
                 };
-                let flags = MF_POPUP | if matches!(fan, FanMode::Manual(_)) { MF_CHECKED } else { MF_STRING };
+                let flags = MF_POPUP
+                    | if matches!(fan, FanMode::Manual(_)) {
+                        MF_CHECKED
+                    } else {
+                        MF_STRING
+                    };
                 let _ = AppendMenuW(menu, flags, sub.0 as usize, &HSTRING::from(label));
             }
             separator(menu);
@@ -262,7 +307,8 @@ mod win {
                 hwnd,
                 None,
             )
-            .0 as usize;            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            .0 as usize;
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
             command(hwnd, cmd);
         }
@@ -271,7 +317,10 @@ mod win {
     fn command(hwnd: HWND, cmd: usize) {
         let fan = |mode| {
             with_app(|a| a.set_fan(mode));
-            set_keepalive_timer(hwnd, mode != FanMode::Auto && with_app(|a| a.fan) == Some(mode));
+            set_keepalive_timer(
+                hwnd,
+                mode != FanMode::Auto && with_app(|a| a.fan) == Some(mode),
+            );
         };
         if cmd != 0 {
             log::line(&format!("menu command {cmd}"));
@@ -287,10 +336,18 @@ mod win {
             }
             ID_AUTOSTART => {
                 let on = with_app(|a| a.autostart).flatten().unwrap_or(false);
-                let r = if on { autostart::uninstall() } else { autostart::install() };
+                let r = if on {
+                    autostart::uninstall()
+                } else {
+                    autostart::install()
+                };
                 match r {
                     Ok(()) => {
-                        log::line(if on { "autostart removed" } else { "autostart installed" });
+                        log::line(if on {
+                            "autostart removed"
+                        } else {
+                            "autostart installed"
+                        });
                         with_app(|a| a.autostart = Some(!on));
                     }
                     Err(e) => message_box(&format!("Start at login: {e}"), true),
@@ -457,7 +514,9 @@ mod win {
             };
             let connected = start.elapsed();
 
-            let Ok(hinst) = GetModuleHandleW(None) else { return 1 };
+            let Ok(hinst) = GetModuleHandleW(None) else {
+                return 1;
+            };
             let class = w!("victus-tray");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
