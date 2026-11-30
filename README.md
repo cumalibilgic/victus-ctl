@@ -18,7 +18,7 @@ no direct EC access, no WinRing0.
 | Fan max / auto                  | implemented, verified        |
 | Fan manual speed                | implemented, **unverified**  |
 | GPU power mode                  | implemented, verified (balanced/performance) |
-| Tray app                        | implemented, tested in dry-run |
+| Tray app                        | implemented, verified (GPU modes, fan max/auto, keep-alive, restore on Exit) |
 | Start at login (no UAC prompt)  | implemented                  |
 | MUX (Graphics Switcher)         | research notes only, no writes |
 
