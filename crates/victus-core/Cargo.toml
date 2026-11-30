@@ -1,0 +1,19 @@
+[package]
+name = "victus-core"
+description = "HP WMI BIOS interface (hpqBIntM) for the HP Victus 16-r1xxx (board 8C99)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Rpc",
+    "Win32_System_Variant",
+    "Win32_System_Wmi",
+]

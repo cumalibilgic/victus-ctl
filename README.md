@@ -1,0 +1,89 @@
+# victus-ctl
+
+A lightweight alternative to OMEN Gaming Hub for the **HP Victus 16-r1xxx
+(board 8C99, BIOS F.15)**. A single Rust executable for Windows that talks to
+the BIOS through the WMI interface the firmware already exposes. No drivers,
+no direct EC access, no WinRing0.
+
+> **Not affiliated with HP.** "HP", "Victus" and "OMEN" are trademarks of HP
+> Inc. This project comes with **no warranty** (see [LICENSE](LICENSE)). It has
+> only been tested on board **8C99** with BIOS **F.15**. Other models or BIOS
+> versions may use different command layouts. Do not run it on them.
+
+## Status
+
+| Feature                         | State                        |
+|---------------------------------|------------------------------|
+| `status` (fans, GPU modes, ...) | implemented, verified        |
+| Fan max / auto                  | implemented, verified        |
+| Fan manual speed                | implemented, **unverified**  |
+| GPU power mode                  | implemented, verified (balanced/performance) |
+| Tray app                        | planned                      |
+| MUX (Graphics Switcher)         | research notes only, no writes |
+
+## Usage
+
+Run from an **elevated** terminal. The `hpqBIntM` WMI instance is invisible to
+non-admin processes, and the executable's manifest requests elevation.
+
+```
+victus status
+victus gpu <base|balanced|performance>
+victus fan auto
+victus fan max [--for <s>]      # held until Ctrl+C (or <s> seconds), then auto
+victus fan set <cpu_rpm> <gpu_rpm>
+victus fan timeout-test [--silent <s> | --poll <s>]
+```
+
+Add `--dry-run` to any command to see the exact BIOS calls without sending
+writes. Every write is followed by a read-back. While `fan max` / `fan set`
+runs, the mode is re-sent every 30 s. On exit, Ctrl+C, window close or a
+panic, the fans are returned to automatic control. A forced kill
+(`taskkill /F`) cannot be caught; run `victus fan auto` afterwards.
+
+## Firmware notes (8C99 / F.15)
+
+- Fan max (0x27) only takes effect right after a 0x10 call; otherwise it
+  returns rc=0 and does nothing. 0x26 (fan max state) reads 0 even while max
+  is on, so state is tracked by the tool itself.
+- Fan max reaches ~5800/6000 RPM (CPU/GPU) within ~10 s.
+- **The firmware drops fan max ~120 s after the last 0x27 write.** Measured
+  with OMEN Gaming Hub stopped (`HPOmenCap` disabled):
+
+  | Test                               | Result                          |
+  |------------------------------------|---------------------------------|
+  | 0x2D read every 5 s                | at max until 121 s, gone at 126 s |
+  | no commands for 60 s               | still at max                    |
+  | no commands for 100 s              | still at max                    |
+  | no commands for 125 s              | reverted (~1600 RPM)            |
+
+  Reads do **not** reset the timer; only re-sending the mode does. `victus`
+  re-sends trigger + 0x27 every 30 s while holding fan max (4x margin).
+  With OMEN Gaming Hub running, results were erratic (reverted at 100 s,
+  still at max at 125 s), because the Hub also talks to the BIOS.
+
+## Build
+
+```
+cargo build --release
+cargo test
+```
+
+Requires the Rust MSVC toolchain (`stable-x86_64-pc-windows-msvc`).
+
+## Layout
+
+- `crates/victus-core`: WMI transport (`IWbemServices::ExecMethod` on
+  `root\wmi : hpqBIntM`), typed commands, a mock transport and unit tests.
+- `crates/victus-cli`: the `victus` command-line tool.
+
+## Acknowledgements
+
+The protocol knowledge comes from the public work of
+[OmenMon](https://github.com/OmenMon/OmenMon) (BSD) and the Linux `hp-wmi`
+kernel driver (GPL). No code was copied from either. This is an independent
+implementation, verified against the hardware.
+
+## License
+
+MIT

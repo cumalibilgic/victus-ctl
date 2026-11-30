@@ -1,0 +1,21 @@
+[package]
+name = "victus-cli"
+description = "Command-line control for the HP Victus 16-r1xxx (board 8C99)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "victus"
+path = "src/main.rs"
+# The embedded requireAdministrator manifest would make the test harness
+# need elevation too; logic is tested in victus-core.
+test = false
+
+[dependencies]
+victus-core = { path = "../victus-core" }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_System_Console"]
