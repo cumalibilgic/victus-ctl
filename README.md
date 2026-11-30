@@ -128,3 +128,63 @@ implementation, verified against the hardware.
 ## License
 
 MIT
+
+---
+
+## Türkçe
+
+**HP Victus 16-r1xxx (anakart 8C99, BIOS F.15)** için OMEN Gaming Hub'a hafif
+bir alternatif. Windows için tek bir Rust programı; BIOS ile, firmware'in
+zaten sunduğu WMI arayüzü üzerinden konuşur. Sürücü kurmaz, EC'ye doğrudan
+erişmez, WinRing0 kullanmaz.
+
+> **HP ile bağlantısı yoktur.** "HP", "Victus" ve "OMEN" HP Inc.'in ticari
+> markalarıdır. Proje **hiçbir garanti** vermez (bkz. [LICENSE](LICENSE)).
+> Yalnızca **8C99** anakart ve **F.15** BIOS üzerinde test edildi. Başka model
+> veya BIOS sürümlerinde komut düzeni farklı olabilir; bunlarda çalıştırmayın.
+
+### Ne yapar
+
+- Fan hızlarını ve GPU güç modunu okur (`victus status`).
+- GPU güç modu: **Balanced** veya **Performance**.
+- Fan: **Max** veya **Auto**. Manuel hız da var ama henüz donanımda
+  doğrulanmadı.
+- Bildirim alanında simge: renkler fan ve GPU modunu, ipucu fan hızlarını
+  gösterir; menüden mod değiştirilir.
+- Kaynak kullanımı: OMEN Gaming Hub'ın arka plan servisleri ~433 MB RAM
+  kullanırken `victus-tray` ~2.6 MB kullanır ve ~0.1 s'de açılır.
+
+### Kurulum
+
+[Releases](https://github.com/cumalibilgic/victus-ctl/releases) sayfasından
+zip'i indirip kalıcı bir klasöre açın. Kurulum ve ek çalışma ortamı gerekmez.
+Programlar imzasız olduğu için Windows SmartScreen ilk açılışta uyarabilir;
+her sürümde zip'in SHA256 özeti verilir.
+
+### Kullanım
+
+Komutları **yönetici** terminalinde çalıştırın (WMI arayüzü yönetici olmayan
+süreçlere görünmez):
+
+```
+victus status
+victus gpu <balanced|performance>
+victus fan auto
+victus fan max [--for <s>]
+victus fan set <cpu_rpm> <gpu_rpm>
+```
+
+Her komuta `--dry-run` eklenirse BIOS'a ne gönderileceği yazdırılır ama
+yazma yapılmaz. Her yazmadan sonra değer geri okunur. `fan max` açıkken mod
+30 saniyede bir yeniden gönderilir (firmware ~120 s sonra kendiliğinden
+bırakıyor). Çıkışta, Ctrl+C'de ve pencere kapatılınca fanlar otomatiğe döner.
+
+`victus-tray.exe` bildirim alanına simge koyar. Oturum açılışında UAC
+sormadan başlaması için:
+
+```
+victus-tray --install
+victus-tray --uninstall
+```
+
+Kayıt dosyası: `%LOCALAPPDATA%\victus-ctl\tray.log`.
