@@ -136,9 +136,11 @@ Requires the Rust MSVC toolchain (`stable-x86_64-pc-windows-msvc`).
 ## Acknowledgements
 
 The protocol knowledge comes from the public work of
-[OmenMon](https://github.com/OmenMon/OmenMon) (BSD) and the Linux `hp-wmi`
-kernel driver (GPL). No code was copied from either. This is an independent
-implementation, verified against the hardware.
+[OmenMon](https://github.com/OmenMon/OmenMon) (GPL-3.0) and the Linux
+`hp-wmi` kernel driver (GPL-2.0). No code was copied from either; only
+documented facts such as command numbers and data layouts were used, and
+each one was verified against the hardware. This is an independent
+implementation under the MIT license.
 
 ## License
 
