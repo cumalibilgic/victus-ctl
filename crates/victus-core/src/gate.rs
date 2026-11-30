@@ -32,7 +32,12 @@ pub struct Gate<T: Transport> {
 impl<T: Transport> Gate<T> {
     /// `hook` sees every request together with what the gate does with it.
     pub fn new(inner: T, dry_run: bool, hook: impl Fn(&Request, Action) + 'static) -> Self {
-        Self { inner, dry_run, hook: Box::new(hook), blocked: RefCell::new(Vec::new()) }
+        Self {
+            inner,
+            dry_run,
+            hook: Box::new(hook),
+            blocked: RefCell::new(Vec::new()),
+        }
     }
 
     pub fn is_dry_run(&self) -> bool {
@@ -55,10 +60,20 @@ impl<T: Transport> Transport for Gate<T> {
             (self.hook)(req, Action::Read);
             return self.inner.call(req);
         }
-        (self.hook)(req, if self.dry_run { Action::Blocked } else { Action::Sent });
+        (self.hook)(
+            req,
+            if self.dry_run {
+                Action::Blocked
+            } else {
+                Action::Sent
+            },
+        );
         if self.dry_run {
             self.blocked.borrow_mut().push(req.clone());
-            return Ok(Response { rc: 0, data: vec![0; req.out().bytes()] });
+            return Ok(Response {
+                rc: 0,
+                data: vec![0; req.out().bytes()],
+            });
         }
         self.inner.call(req)
     }
@@ -91,9 +106,19 @@ mod tests {
         let reached: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();
         assert_eq!(reached, [0x21, 0x10], "only reads may reach the device");
 
-        let blocked: Vec<(u32, Vec<u8>)> =
-            gate.blocked().iter().map(|r| (r.command_type(), r.data().to_vec())).collect();
-        assert_eq!(blocked, [(0x22, vec![1, 1, 1, 87]), (0x27, vec![0; 4]), (0x2E, vec![0, 0])]);
+        let blocked: Vec<(u32, Vec<u8>)> = gate
+            .blocked()
+            .iter()
+            .map(|r| (r.command_type(), r.data().to_vec()))
+            .collect();
+        assert_eq!(
+            blocked,
+            [
+                (0x22, vec![1, 1, 1, 87]),
+                (0x27, vec![0; 4]),
+                (0x2E, vec![0, 0])
+            ]
+        );
     }
 
     #[test]
@@ -101,7 +126,9 @@ mod tests {
         let m = device();
         let log = Rc::new(RefCell::new(Vec::new()));
         let l = log.clone();
-        let gate = Gate::new(&m, false, move |r, a| l.borrow_mut().push((r.command_type(), a)));
+        let gate = Gate::new(&m, false, move |r, a| {
+            l.borrow_mut().push((r.command_type(), a))
+        });
         Victus::new(&gate).set_fan_max(true).unwrap();
 
         let reached: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();

@@ -93,10 +93,16 @@ fn run(argv: &[&str], opts: Opts) -> ExitCode {
         },
         ["fan", "timeout-test"] => commands::fan_timeout_test(Probe::Silent(150), dry_run),
         ["fan", "timeout-test", flag, secs] => {
-            let Ok(s) = secs.parse::<u64>() else { return usage_error("seconds must be a number") };
+            let Ok(s) = secs.parse::<u64>() else {
+                return usage_error("seconds must be a number");
+            };
             match *flag {
-                "--silent" if (1..=600).contains(&s) => commands::fan_timeout_test(Probe::Silent(s), dry_run),
-                "--poll" if (1..=60).contains(&s) => commands::fan_timeout_test(Probe::Poll(s), dry_run),
+                "--silent" if (1..=600).contains(&s) => {
+                    commands::fan_timeout_test(Probe::Silent(s), dry_run)
+                }
+                "--poll" if (1..=60).contains(&s) => {
+                    commands::fan_timeout_test(Probe::Poll(s), dry_run)
+                }
                 _ => usage_error("use --silent <1-600> or --poll <1-60>"),
             }
         }

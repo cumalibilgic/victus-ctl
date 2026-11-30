@@ -33,7 +33,11 @@ fn connect_with(dry_run: bool, show_trigger: bool) -> Result<Dev, ExitCode> {
     if dry_run {
         println!("DRY RUN: reads are performed, writes are only printed.");
     }
-    println!("WMI instance   : {} ({} ms)", t.instance_name(), start.elapsed().as_millis());
+    println!(
+        "WMI instance   : {} ({} ms)",
+        t.instance_name(),
+        start.elapsed().as_millis()
+    );
     let gate = Gate::new(t, dry_run, move |r: &Request, action| match action {
         Action::Read if show_trigger && r.command_type() == ct::FAN_COUNT => {
             println!("  -> trigger   : {r}");
@@ -50,7 +54,10 @@ fn connect(dry_run: bool) -> Result<Dev, ExitCode> {
 }
 
 fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(" ")
+    b.iter()
+        .map(|x| format!("{x:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn fmt_speeds(dev: &Dev) -> String {
@@ -75,7 +82,9 @@ fn dry_note(dev: &Dev) {
 
 pub fn status() -> ExitCode {
     let start = Instant::now();
-    let Ok(dev) = connect_with(false, false) else { return ExitCode::FAILURE };
+    let Ok(dev) = connect_with(false, false) else {
+        return ExitCode::FAILURE;
+    };
     let mut failed = false;
     let mut report = |label: &str, r: Result<String, Error>| match r {
         Ok(s) => println!("{label:<15}: {s}"),
@@ -89,7 +98,12 @@ pub fn status() -> ExitCode {
     report(
         "Fan speed",
         dev.fan_speeds().map(|s| {
-            format!("CPU {} RPM, GPU {} RPM  (raw {})", s.cpu_rpm(), s.gpu_rpm(), hex(&s.raw))
+            format!(
+                "CPU {} RPM, GPU {} RPM  (raw {})",
+                s.cpu_rpm(),
+                s.gpu_rpm(),
+                hex(&s.raw)
+            )
         }),
     );
     report(
@@ -119,7 +133,9 @@ pub fn status() -> ExitCode {
 // ---------------------------------------------------------------- gpu
 
 pub fn gpu(preset: GpuPreset, dry_run: bool) -> ExitCode {
-    let Ok(dev) = connect(dry_run) else { return ExitCode::FAILURE };
+    let Ok(dev) = connect(dry_run) else {
+        return ExitCode::FAILURE;
+    };
     println!("Setting GPU mode: {}", preset.name());
     let written = match dev.set_gpu_preset(preset) {
         Ok(w) => w,
@@ -160,14 +176,18 @@ impl Drop for FanGuard<'_> {
         println!("Restoring automatic fan control...");
         match self.0.fan_auto() {
             Ok(()) => println!("Read back      : {}", fmt_speeds(self.0)),
-            Err(e) => eprintln!("error: could not restore fan auto: {e}\nRun `victus fan auto` now."),
+            Err(e) => {
+                eprintln!("error: could not restore fan auto: {e}\nRun `victus fan auto` now.")
+            }
         }
         ctrl::mark_done();
     }
 }
 
 pub fn fan_auto(dry_run: bool) -> ExitCode {
-    let Ok(dev) = connect(dry_run) else { return ExitCode::FAILURE };
+    let Ok(dev) = connect(dry_run) else {
+        return ExitCode::FAILURE;
+    };
     println!("Setting fans to automatic");
     let r = dev.fan_auto();
     println!("Read back      : {}", fmt_speeds(&dev));
@@ -204,7 +224,9 @@ pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode 
             }
         }
     }
-    let Ok(dev) = connect(dry_run) else { return ExitCode::FAILURE };
+    let Ok(dev) = connect(dry_run) else {
+        return ExitCode::FAILURE;
+    };
     ctrl::install();
     let guard = FanGuard(&dev);
 
@@ -221,7 +243,9 @@ pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode 
     println!("Read back      : {}", fmt_speeds(&dev));
 
     if dry_run {
-        let until = limit.map_or("Ctrl+C".to_string(), |d| format!("{} s or Ctrl+C", d.as_secs()));
+        let until = limit.map_or("Ctrl+C".to_string(), |d| {
+            format!("{} s or Ctrl+C", d.as_secs())
+        });
         println!(
             "[dry-run] would now hold this mode, re-sending it every {} s, for {until},\n\
              then restore auto with:",
@@ -278,7 +302,9 @@ pub enum Probe {
 
 /// Measures how long the firmware keeps fan max without further commands.
 pub fn fan_timeout_test(probe: Probe, dry_run: bool) -> ExitCode {
-    let Ok(dev) = connect(dry_run) else { return ExitCode::FAILURE };
+    let Ok(dev) = connect(dry_run) else {
+        return ExitCode::FAILURE;
+    };
     ctrl::install();
     let guard = FanGuard(&dev);
 
@@ -289,8 +315,12 @@ pub fn fan_timeout_test(probe: Probe, dry_run: bool) -> ExitCode {
     let t0 = Instant::now();
     if dry_run {
         match probe {
-            Probe::Silent(s) => println!("[dry-run] would send nothing for {s} s, then read fan speed once"),
-            Probe::Poll(s) => println!("[dry-run] would read fan speed every {s} s for up to {TIMEOUT_TEST_LIMIT} s"),
+            Probe::Silent(s) => {
+                println!("[dry-run] would send nothing for {s} s, then read fan speed once")
+            }
+            Probe::Poll(s) => println!(
+                "[dry-run] would read fan speed every {s} s for up to {TIMEOUT_TEST_LIMIT} s"
+            ),
         }
         drop(guard);
         return ExitCode::SUCCESS;
@@ -313,7 +343,11 @@ pub fn fan_timeout_test(probe: Probe, dry_run: bool) -> ExitCode {
                     t0.elapsed().as_secs(),
                     rpm.0,
                     rpm.1,
-                    if at_max(rpm) { "STILL AT MAX" } else { "NOT at max (reverted?)" }
+                    if at_max(rpm) {
+                        "STILL AT MAX"
+                    } else {
+                        "NOT at max (reverted?)"
+                    }
                 ),
                 Err(e) => eprintln!("error: read: {e}"),
             }
@@ -329,7 +363,12 @@ pub fn fan_timeout_test(probe: Probe, dry_run: bool) -> ExitCode {
             {
                 match read(&dev) {
                     Ok(rpm) => {
-                        println!("[{:>4} s] CPU {} RPM, GPU {} RPM", t0.elapsed().as_secs(), rpm.0, rpm.1);
+                        println!(
+                            "[{:>4} s] CPU {} RPM, GPU {} RPM",
+                            t0.elapsed().as_secs(),
+                            rpm.0,
+                            rpm.1
+                        );
                         if at_max(rpm) {
                             reached = true;
                         } else if reached {

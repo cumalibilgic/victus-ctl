@@ -121,7 +121,12 @@ impl GpuPreset {
 
 impl GpuModes {
     pub fn from_bytes(b: [u8; 4]) -> Self {
-        Self { ctgp: b[0], ppab: b[1], dstate: b[2], throttle_c: b[3] }
+        Self {
+            ctgp: b[0],
+            ppab: b[1],
+            dstate: b[2],
+            throttle_c: b[3],
+        }
     }
 
     pub fn to_bytes(self) -> [u8; 4] {
@@ -156,7 +161,10 @@ impl<T: Transport> Victus<T> {
     pub fn query(&self, req: &Request) -> Result<Vec<u8>, Error> {
         let resp = self.transport.call(req)?;
         if resp.rc != 0 {
-            return Err(Error::Bios { command_type: req.command_type(), rc: resp.rc });
+            return Err(Error::Bios {
+                command_type: req.command_type(),
+                rc: resp.rc,
+            });
         }
         Ok(resp.data)
     }
@@ -233,7 +241,12 @@ impl<T: Transport> Victus<T> {
     pub fn set_gpu_preset(&self, preset: GpuPreset) -> Result<GpuModes, Error> {
         let current = self.gpu_modes()?;
         let (ctgp, ppab, dstate) = preset.values();
-        let new = GpuModes { ctgp, ppab, dstate, throttle_c: current.throttle_c };
+        let new = GpuModes {
+            ctgp,
+            ppab,
+            dstate,
+            throttle_c: current.throttle_c,
+        };
         self.query(&req::gpu_modes_set(new))?;
         Ok(new)
     }
@@ -255,10 +268,16 @@ mod tests {
         assert_eq!(r.sign(), SIGN);
 
         let r = req::fan_speeds();
-        assert_eq!((r.command_type(), r.size(), r.data().len(), r.out()), (0x2D, 0, 128, OutSize::B128));
+        assert_eq!(
+            (r.command_type(), r.size(), r.data().len(), r.out()),
+            (0x2D, 0, 128, OutSize::B128)
+        );
 
         let r = req::gpu_modes();
-        assert_eq!((r.command_type(), r.size(), r.data(), r.out()), (0x21, 4, &[0u8; 4][..], OutSize::B4));
+        assert_eq!(
+            (r.command_type(), r.size(), r.data(), r.out()),
+            (0x21, 4, &[0u8; 4][..], OutSize::B4)
+        );
 
         let r = req::system_design_data();
         assert_eq!((r.command_type(), r.out()), (0x28, OutSize::B128));
@@ -282,15 +301,29 @@ mod tests {
     fn gpu_modes_byte_order() {
         let m = MockTransport::new().respond(0x21, 0, &[1, 1, 1, 87]);
         let g = Victus::new(&m).gpu_modes().unwrap();
-        assert_eq!(g, GpuModes { ctgp: 1, ppab: 1, dstate: 1, throttle_c: 87 });
+        assert_eq!(
+            g,
+            GpuModes {
+                ctgp: 1,
+                ppab: 1,
+                dstate: 1,
+                throttle_c: 87
+            }
+        );
         assert_eq!(g.preset(), Some(GpuPreset::Performance));
         assert_eq!(g.to_bytes(), [1, 1, 1, 87]);
     }
 
     #[test]
     fn gpu_presets_match_observed_values() {
-        assert_eq!(GpuModes::from_bytes([0, 1, 1, 87]).preset(), Some(GpuPreset::Balanced));
-        assert_eq!(GpuModes::from_bytes([0, 0, 1, 87]).preset(), Some(GpuPreset::Base));
+        assert_eq!(
+            GpuModes::from_bytes([0, 1, 1, 87]).preset(),
+            Some(GpuPreset::Balanced)
+        );
+        assert_eq!(
+            GpuModes::from_bytes([0, 0, 1, 87]).preset(),
+            Some(GpuPreset::Base)
+        );
         assert_eq!(GpuModes::from_bytes([1, 0, 0, 87]).preset(), None);
     }
 
@@ -298,14 +331,27 @@ mod tests {
     fn nonzero_rc_is_an_error() {
         let m = MockTransport::new().respond(0x21, 2, &[]);
         let e = Victus::new(&m).gpu_modes().unwrap_err();
-        assert_eq!(e, Error::Bios { command_type: 0x21, rc: 2 });
+        assert_eq!(
+            e,
+            Error::Bios {
+                command_type: 0x21,
+                rc: 2
+            }
+        );
     }
 
     #[test]
     fn short_response_is_an_error() {
         let m = MockTransport::new().respond_exact(0x21, 0, &[0, 1]);
         let e = Victus::new(&m).gpu_modes().unwrap_err();
-        assert!(matches!(e, Error::ShortResponse { expected: 4, got: 2, .. }));
+        assert!(matches!(
+            e,
+            Error::ShortResponse {
+                expected: 4,
+                got: 2,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -335,7 +381,10 @@ mod tests {
         Victus::new(&m).set_fan_max(true).unwrap();
         assert_eq!(
             sent(&m),
-            [(0x10, 4, vec![0; 4], OutSize::B4), (0x27, 4, vec![1, 0, 0, 0], OutSize::B4)]
+            [
+                (0x10, 4, vec![0; 4], OutSize::B4),
+                (0x27, 4, vec![1, 0, 0, 0], OutSize::B4)
+            ]
         );
     }
 
@@ -355,9 +404,18 @@ mod tests {
 
     #[test]
     fn fan_auto_still_sends_speed_reset_if_max_off_fails() {
-        let m = MockTransport::new().respond(0x10, 0, &[2]).respond(0x27, 5, &[]).respond(0x2E, 0, &[]);
+        let m = MockTransport::new()
+            .respond(0x10, 0, &[2])
+            .respond(0x27, 5, &[])
+            .respond(0x2E, 0, &[]);
         let e = Victus::new(&m).fan_auto().unwrap_err();
-        assert_eq!(e, Error::Bios { command_type: 0x27, rc: 5 });
+        assert_eq!(
+            e,
+            Error::Bios {
+                command_type: 0x27,
+                rc: 5
+            }
+        );
         assert_eq!(m.requests().last().unwrap().command_type(), 0x2E);
     }
 
@@ -388,11 +446,16 @@ mod tests {
     #[test]
     fn gpu_preset_keeps_throttle_byte() {
         let m = writes_ok(MockTransport::new()).respond(0x21, 0, &[0, 0, 1, 85]);
-        let written = Victus::new(&m).set_gpu_preset(GpuPreset::Performance).unwrap();
+        let written = Victus::new(&m)
+            .set_gpu_preset(GpuPreset::Performance)
+            .unwrap();
         assert_eq!(written.to_bytes(), [1, 1, 1, 85]);
         assert_eq!(
             sent(&m),
-            [(0x21, 4, vec![0; 4], OutSize::B4), (0x22, 4, vec![1, 1, 1, 85], OutSize::B0)]
+            [
+                (0x21, 4, vec![0; 4], OutSize::B4),
+                (0x22, 4, vec![1, 1, 1, 85], OutSize::B0)
+            ]
         );
     }
 
