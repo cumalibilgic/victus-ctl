@@ -1,5 +1,7 @@
 # victus-ctl
 
+[![CI](https://github.com/cumalibilgic/victus-ctl/actions/workflows/ci.yml/badge.svg)](https://github.com/cumalibilgic/victus-ctl/actions/workflows/ci.yml)
+
 A lightweight alternative to OMEN Gaming Hub for the **HP Victus 16-r1xxx
 (board 8C99, BIOS F.15)**. A single Rust executable for Windows that talks to
 the BIOS through the WMI interface the firmware already exposes. No drivers,
