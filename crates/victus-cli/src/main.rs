@@ -14,7 +14,7 @@ USAGE:
     victus status                       Read fans, GPU modes and design data
     victus fan auto                     Return fans to firmware control
     victus fan max                      Fans to max; held until Ctrl+C, then auto
-    victus fan set <cpu_rpm> <gpu_rpm>  Manual speed (0-6000, UNVERIFIED);
+    victus fan set <cpu_rpm> <gpu_rpm>  Manual speed, 0-6000 RPM per fan;
                                         held until Ctrl+C, then auto
     victus fan timeout-test [--silent <s> | --poll <s>]
                                         Fan max without keep-alive, to measure

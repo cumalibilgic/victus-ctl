@@ -221,7 +221,8 @@ impl<T: Transport> Victus<T> {
         self.query(&req::fan_speed_set(cpu, gpu)).map(|_| ())
     }
 
-    /// Fan max off, then a manual target. NOT verified on hardware.
+    /// Fan max off, then a manual target. Verified on 8C99 / F.15: each fan
+    /// settles on its target within ~5-10 s and the two are independent.
     pub fn set_fan_manual(&self, cpu_rpm: u32, gpu_rpm: u32) -> Result<(), Error> {
         let (cpu, gpu) = (rpm_to_units(cpu_rpm)?, rpm_to_units(gpu_rpm)?);
         self.set_fan_max(false)?;

@@ -25,8 +25,7 @@ pub mod ct {
     pub const GPU_MODES_SET: u32 = 0x22;
     /// Fan max write: `{1,0,0,0}` on, `{0,0,0,0}` off. Needs the 0x10 trigger. Verified.
     pub const FAN_MAX_SET: u32 = 0x27;
-    /// Fan speed write: `{cpu, gpu}` in 100 RPM; `{0,0}` = auto (verified).
-    /// Non-zero manual values are NOT verified.
+    /// Fan speed write: `{cpu, gpu}` in 100 RPM; `{0,0}` = auto. Both verified.
     pub const FAN_SPEED_SET: u32 = 0x2E;
 
     /// Command types that only read state. Everything else is treated as a
