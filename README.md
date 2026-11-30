@@ -17,7 +17,7 @@ no direct EC access, no WinRing0.
 | Feature                         | State                        |
 |---------------------------------|------------------------------|
 | `status` (fans, GPU modes, ...) | implemented, verified        |
-| Fan max / auto                  | implemented, verified        |
+| Fan max / auto                  | implemented, verified (incl. restore on Ctrl+C and window close) |
 | Fan manual speed                | implemented, **unverified**  |
 | GPU power mode                  | implemented, verified (balanced/performance) |
 | Tray app                        | implemented, verified (GPU modes, fan max/auto, keep-alive, restore on Exit) |
@@ -56,7 +56,8 @@ victus fan timeout-test [--silent <s> | --poll <s>]
 Add `--dry-run` to any command to see the exact BIOS calls without sending
 writes. Every write is followed by a read-back. While `fan max` / `fan set`
 runs, the mode is re-sent every 30 s. On exit, Ctrl+C, window close or a
-panic, the fans are returned to automatic control. A forced kill
+panic, the fans are returned to automatic control (on Ctrl+C within
+~150 ms; the fans then spin down within seconds). A forced kill
 (`taskkill /F`) cannot be caught; run `victus fan auto` afterwards.
 
 ## Tray app
