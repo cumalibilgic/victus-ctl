@@ -47,7 +47,8 @@ jobs:
           Copy-Item target/release/victus.exe, target/release/victus-tray.exe, README.md, LICENSE dist/$name
           Compress-Archive -Path dist/$name/* -DestinationPath dist/$name.zip
           $hash = (Get-FileHash dist/$name.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii dist/$name.zip.sha256
+          # LF line ending, so `sha256sum -c` works on Linux and macOS too.
+          [IO.File]::WriteAllText((Join-Path $PWD "dist/$name.zip.sha256"), "$hash  $name.zip`n")
           "name=$name" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
 
