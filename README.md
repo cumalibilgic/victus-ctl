@@ -18,7 +18,8 @@ no direct EC access, no WinRing0.
 | Fan max / auto                  | implemented, verified        |
 | Fan manual speed                | implemented, **unverified**  |
 | GPU power mode                  | implemented, verified (balanced/performance) |
-| Tray app                        | planned                      |
+| Tray app                        | implemented, tested in dry-run |
+| Start at login (no UAC prompt)  | implemented                  |
 | MUX (Graphics Switcher)         | research notes only, no writes |
 
 ## Usage
@@ -40,6 +41,43 @@ writes. Every write is followed by a read-back. While `fan max` / `fan set`
 runs, the mode is re-sent every 30 s. On exit, Ctrl+C, window close or a
 panic, the fans are returned to automatic control. A forced kill
 (`taskkill /F`) cannot be caught; run `victus fan auto` afterwards.
+
+## Tray app
+
+`victus-tray.exe` puts an icon in the notification area. The disc shows the
+fan mode (blue auto, red max, purple manual), the centre shows the GPU mode
+(white balanced, yellow performance), and the tooltip shows both fan speeds.
+The menu offers GPU Balanced / Performance, Fan Auto / Max / Manual
+(experimental presets), Start at login, Open log and Exit.
+
+- Starting it only reads; the BIOS is written only when you pick a menu item.
+- A held fan mode is re-sent every 30 s and after resume from sleep. Fans go
+  back to auto on Exit, Windows shutdown/logoff and on a panic.
+- Writes and errors are logged to `%LOCALAPPDATA%\victus-ctl\tray.log`.
+- `victus-tray --dry-run` shows the full UI but never sends writes.
+
+Start at login without a UAC prompt (a Task Scheduler task with "run with
+highest privileges", allowed on battery, no time limit):
+
+```
+victus-tray --install
+victus-tray --uninstall
+```
+
+or use **Start at login** in the menu. The task points to the executable's
+current location, so install it after moving the exe to its final folder.
+
+## Footprint
+
+Measured on the test laptop with `Get-Process` (working set), 2026-11-30:
+
+|                         | OMEN Gaming Hub (background only) | victus-tray |
+|-------------------------|-----------------------------------|-------------|
+| Processes               | OmenCommandCenterBackground 320 MB, TouchpointAnalyticsClientService 86 MB, OmenInstallMonitor 15 MB, OmenCap 12 MB | 1 |
+| RAM                     | **~433 MB** (Hub window not open) | **~2.6 MB** (2.0 MB private) |
+| Start-up                | not measured yet                  | **140 ms** to tray icon (74 ms of it WMI connect) |
+| CPU                     |                                   | 0.06 s in the first 35 s |
+| Executable              |                                   | 320 KB |
 
 ## Firmware notes (8C99 / F.15)
 
@@ -76,6 +114,7 @@ Requires the Rust MSVC toolchain (`stable-x86_64-pc-windows-msvc`).
 - `crates/victus-core`: WMI transport (`IWbemServices::ExecMethod` on
   `root\wmi : hpqBIntM`), typed commands, a mock transport and unit tests.
 - `crates/victus-cli`: the `victus` command-line tool.
+- `crates/victus-tray`: the tray app (pure Win32, no GUI framework).
 
 ## Acknowledgements
 

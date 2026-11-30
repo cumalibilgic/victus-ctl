@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/victus-core", "crates/victus-cli"]
+members = ["crates/victus-core", "crates/victus-cli", "crates/victus-tray"]
 
 [workspace.package]
 version = "0.1.0"
