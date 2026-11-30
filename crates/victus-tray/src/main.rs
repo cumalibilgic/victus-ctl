@@ -279,8 +279,8 @@ mod win {
                     );
                 }
                 let label = match fan {
-                    FanMode::Manual(rpm) => format!("Fan: Manual ({rpm} RPM, experimental)"),
-                    _ => "Fan: Manual (experimental)".to_string(),
+                    FanMode::Manual(rpm) => format!("Fan: Manual ({rpm} RPM)"),
+                    _ => "Fan: Manual".to_string(),
                 };
                 let flags = MF_POPUP
                     | if matches!(fan, FanMode::Manual(_)) {

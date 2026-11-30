@@ -18,7 +18,7 @@ no direct EC access, no WinRing0.
 |---------------------------------|------------------------------|
 | `status` (fans, GPU modes, ...) | implemented, verified        |
 | Fan max / auto                  | implemented, verified (incl. restore on Ctrl+C and window close) |
-| Fan manual speed                | implemented, **unverified**  |
+| Fan manual speed                | implemented, verified (independent CPU/GPU targets) |
 | GPU power mode                  | implemented, verified (balanced/performance) |
 | Tray app                        | implemented, verified (GPU modes, fan max/auto, keep-alive, restore on Exit) |
 | Start at login (no UAC prompt)  | implemented                  |
@@ -66,7 +66,7 @@ panic, the fans are returned to automatic control (on Ctrl+C within
 fan mode (blue auto, red max, purple manual), the centre shows the GPU mode
 (white balanced, yellow performance), and the tooltip shows both fan speeds.
 The menu offers GPU Balanced / Performance, Fan Auto / Max / Manual
-(experimental presets), Start at login, Open log and Exit.
+(2000-5000 RPM presets), Start at login, Open log and Exit.
 
 - Starting it only reads; the BIOS is written only when you pick a menu item.
 - A held fan mode is re-sent every 30 s and after resume from sleep. Fans go
@@ -117,6 +117,18 @@ Measured on the test laptop with `Get-Process` (working set), 2026-11-30:
   re-sends trigger + 0x27 every 30 s while holding fan max (4x margin).
   With OMEN Gaming Hub running, results were erratic (reverted at 100 s,
   still at max at 125 s), because the Hub also talks to the BIOS.
+- Manual speed (0x2E `{cpu, gpu}` in 100 RPM units) is applied as sent,
+  after trigger + 0x27 `{0}`. Each fan settles on its target within ~5-10 s
+  and the two are independent:
+
+  | Target (CPU / GPU) | Read back while held        |
+  |--------------------|-----------------------------|
+  | 3000 / 3000        | 3000 / 3000 for 60 s        |
+  | 4500 / 2000        | 4500 (±100) / 2000 for 60 s |
+
+  A target held for 30 s without re-sending stayed in effect, so any firmware
+  timeout is longer than 30 s; the exact value was not measured. `victus`
+  re-sends it every 30 s like fan max.
 
 ## Build
 
@@ -165,8 +177,8 @@ erişmez, WinRing0 kullanmaz.
 
 - Fan hızlarını ve GPU güç modunu okur (`victus status`).
 - GPU güç modu: **Balanced** veya **Performance**.
-- Fan: **Max** veya **Auto**. Manuel hız da var ama henüz donanımda
-  doğrulanmadı.
+- Fan: **Max**, **Auto** veya **manuel hız** (CPU ve GPU fanı ayrı ayrı,
+  100 RPM adımlarla).
 - Bildirim alanında simge: renkler fan ve GPU modunu, ipucu fan hızlarını
   gösterir; menüden mod değiştirilir.
 - Kaynak kullanımı: OMEN Gaming Hub'ın arka plan servisleri ~433 MB RAM

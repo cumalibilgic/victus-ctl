@@ -12,7 +12,7 @@ use crate::log;
 /// which may not be able to borrow the [`App`].
 pub static FAN_HELD: AtomicBool = AtomicBool::new(false);
 
-/// Manual presets offered in the menu (both fans), RPM. Experimental.
+/// Manual presets offered in the menu (both fans), RPM.
 pub const MANUAL_PRESETS: [u32; 7] = [2000, 2500, 3000, 3500, 4000, 4500, 5000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

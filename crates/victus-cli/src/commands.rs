@@ -234,7 +234,6 @@ pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode 
         Hold::Max => println!("Setting fans to max"),
         Hold::Manual { cpu_rpm, gpu_rpm } => {
             println!("Setting fans to CPU {cpu_rpm} RPM, GPU {gpu_rpm} RPM");
-            println!("  WARNING: manual fan speeds are not verified on this board yet.");
         }
     }
     if let Err(e) = mode.apply(&dev) {
