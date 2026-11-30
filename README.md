@@ -24,6 +24,21 @@ no direct EC access, no WinRing0.
 | Start at login (no UAC prompt)  | implemented                  |
 | MUX (Graphics Switcher)         | research notes only, no writes |
 
+## Download
+
+Prebuilt executables are on the
+[Releases](https://github.com/cumalibilgic/victus-ctl/releases) page:
+`victus-ctl-<version>-x86_64-windows.zip` contains `victus.exe`,
+`victus-tray.exe`, this README and the license. No installer and no runtime
+are needed. Extract the zip to a permanent folder.
+
+The executables are not code-signed, so Windows SmartScreen may warn on the
+first start. Each release lists the zip's SHA256. Check it with:
+
+```
+Get-FileHash .\victus-ctl-<version>-x86_64-windows.zip -Algorithm SHA256
+```
+
 ## Usage
 
 Run from an **elevated** terminal. The `hpqBIntM` WMI instance is invisible to

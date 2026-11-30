@@ -1,0 +1,75 @@
+name: Release
+
+# Push a tag like v0.1.0 to build and publish a release.
+# "Run workflow" (manual) builds the same zip as a workflow artifact without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Read version
+        id: version
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq 'victus-cli').version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the workspace version $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        id: package
+        run: |
+          $name = "victus-ctl-${{ steps.version.outputs.version }}-x86_64-windows"
+          New-Item -ItemType Directory -Path dist/$name | Out-Null
+          Copy-Item target/release/victus.exe, target/release/victus-tray.exe, README.md, LICENSE dist/$name
+          Compress-Archive -Path dist/$name/* -DestinationPath dist/$name.zip
+          $hash = (Get-FileHash dist/$name.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii dist/$name.zip.sha256
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "${{ steps.package.outputs.name }}"
+          $notes = @"
+          **Tested only on the HP Victus 16-r1xxx, board 8C99, BIOS F.15.** Run from an elevated terminal. See the README before use.
+
+          SHA256 (``$name.zip``): ``${{ steps.package.outputs.sha256 }}``
+
+          The executables are not code-signed, so Windows SmartScreen may warn on first start.
+          "@
+          gh release create $env:GITHUB_REF_NAME dist/$name.zip dist/$name.zip.sha256 `
+            --title "victus-ctl $env:GITHUB_REF_NAME" --notes $notes --generate-notes --verify-tag
