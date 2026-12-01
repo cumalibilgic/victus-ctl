@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use victus_core::gate::{Action, Gate};
 use victus_core::protocol::ct;
+use victus_core::report::{hex, Status};
 use victus_core::wmi::WmiTransport;
-use victus_core::{Error, GpuPreset, Request, Victus};
+use victus_core::{platform, Error, GpuPreset, Request, Support, Victus};
 
 use crate::ctrl;
 
@@ -22,9 +23,43 @@ const MAX_RPM: u32 = 4500;
 /// Upper bound for the timeout test.
 const TIMEOUT_TEST_LIMIT: u64 = 600;
 
+/// Checks the board before any command that may write. Prints a warning for
+/// an untested BIOS; refuses an unsupported board unless `force` (or a dry
+/// run, which sends no writes).
+pub fn platform_allows_writes(dry_run: bool, force: bool) -> bool {
+    let p = platform::detect();
+    let Some(warning) = p.warning() else {
+        return true;
+    };
+    match p.support() {
+        Support::Unsupported if dry_run => {
+            eprintln!("warning: {warning}");
+            true
+        }
+        Support::Unsupported if force => {
+            eprintln!("warning: {warning}\nwarning: --force given, continuing anyway.");
+            true
+        }
+        Support::Unsupported => {
+            eprintln!(
+                "error: {warning}.\n\
+                 Detected: {p}\n\
+                 Refusing to send BIOS writes. `victus status` and --dry-run still work;\n\
+                 --force overrides this check at your own risk."
+            );
+            false
+        }
+        _ => {
+            eprintln!("warning: {warning}");
+            true
+        }
+    }
+}
+
 /// Connects and wraps the transport in a [`Gate`] that prints every write and
 /// (when `show_trigger`) every 0x10 trigger, which is a read but precedes 0x27.
-fn connect_with(dry_run: bool, show_trigger: bool) -> Result<Dev, ExitCode> {
+/// `quiet` suppresses the connection banner (for `status --json`).
+fn connect_with(dry_run: bool, show_trigger: bool, quiet: bool) -> Result<Dev, ExitCode> {
     let start = Instant::now();
     let t = WmiTransport::connect().map_err(|e| {
         eprintln!("error: {e}");
@@ -33,11 +68,13 @@ fn connect_with(dry_run: bool, show_trigger: bool) -> Result<Dev, ExitCode> {
     if dry_run {
         println!("DRY RUN: reads are performed, writes are only printed.");
     }
-    println!(
-        "WMI instance   : {} ({} ms)",
-        t.instance_name(),
-        start.elapsed().as_millis()
-    );
+    if !quiet {
+        println!(
+            "WMI instance   : {} ({} ms)",
+            t.instance_name(),
+            start.elapsed().as_millis()
+        );
+    }
     let gate = Gate::new(t, dry_run, move |r: &Request, action| match action {
         Action::Read if show_trigger && r.command_type() == ct::FAN_COUNT => {
             println!("  -> trigger   : {r}");
@@ -50,14 +87,7 @@ fn connect_with(dry_run: bool, show_trigger: bool) -> Result<Dev, ExitCode> {
 }
 
 fn connect(dry_run: bool) -> Result<Dev, ExitCode> {
-    connect_with(dry_run, true)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter()
-        .map(|x| format!("{x:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    connect_with(dry_run, true, false)
 }
 
 fn fmt_speeds(dev: &Dev) -> String {
@@ -80,35 +110,47 @@ fn dry_note(dev: &Dev) {
 
 // ---------------------------------------------------------------- status
 
-pub fn status() -> ExitCode {
+pub fn status(json: bool) -> ExitCode {
     let start = Instant::now();
-    let Ok(dev) = connect_with(false, false) else {
+    let Ok(dev) = connect_with(false, false, json) else {
         return ExitCode::FAILURE;
     };
-    let mut failed = false;
-    let mut report = |label: &str, r: Result<String, Error>| match r {
-        Ok(s) => println!("{label:<15}: {s}"),
-        Err(e) => {
-            failed = true;
-            println!("{label:<15}: ERROR {e}");
-        }
+    let st = Status::read(&dev, platform::detect());
+    let code = if st.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     };
+    if json {
+        println!("{}", st.to_json());
+        return code;
+    }
 
-    report("Fan count", dev.fan_count().map(|n| n.to_string()));
-    report(
+    let line = |label: &str, value: String| println!("{label:<15}: {value}");
+    let or_err = |r: Result<String, &Error>| r.unwrap_or_else(|e| format!("ERROR {e}"));
+
+    line("Machine", st.platform.to_string());
+    if let Some(w) = st.platform.warning() {
+        line("Warning", w);
+    }
+    line(
+        "Fan count",
+        or_err(st.fan_count.as_ref().map(|n| n.to_string())),
+    );
+    line(
         "Fan speed",
-        dev.fan_speeds().map(|s| {
+        or_err(st.fan_speeds.as_ref().map(|s| {
             format!(
                 "CPU {} RPM, GPU {} RPM  (raw {})",
                 s.cpu_rpm(),
                 s.gpu_rpm(),
                 hex(&s.raw)
             )
-        }),
+        })),
     );
-    report(
+    line(
         "GPU modes",
-        dev.gpu_modes().map(|g| {
+        or_err(st.gpu_modes.as_ref().map(|g| {
             format!(
                 "cTGP {}, PPAB {}, D-state {}, throttle {} °C  -> {}  (raw {})",
                 g.ctgp,
@@ -118,16 +160,45 @@ pub fn status() -> ExitCode {
                 g.preset().map_or("unknown combination", |p| p.name()),
                 hex(&g.to_bytes())
             )
-        }),
+        })),
     );
-    report("Design data", dev.system_design_data().map(|d| hex(&d)));
-    println!("Elapsed        : {} ms", start.elapsed().as_millis());
+    line(
+        "Design data",
+        or_err(st.design_data.as_ref().map(|d| hex(d))),
+    );
+    line("Elapsed", format!("{} ms", start.elapsed().as_millis()));
+    code
+}
 
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+// ---------------------------------------------------------------- watch
+
+/// Prints fan speeds and the GPU mode every `every` until Ctrl+C. Read-only.
+pub fn watch(every: Duration) -> ExitCode {
+    let Ok(dev) = connect_with(false, false, false) else {
+        return ExitCode::FAILURE;
+    };
+    ctrl::install();
+    println!(
+        "Reading every {} s (read-only). Press Ctrl+C to stop.",
+        every.as_secs()
+    );
+    let start = Instant::now();
+    loop {
+        let gpu = match dev.gpu_modes() {
+            Ok(g) => g.preset().map_or("unknown", |p| p.id()).to_string(),
+            Err(e) => format!("ERROR {e}"),
+        };
+        println!(
+            "[{:>5} s] {}  |  GPU {gpu}",
+            start.elapsed().as_secs(),
+            fmt_speeds(&dev)
+        );
+        if !ctrl::sleep_unless_stopped(every) {
+            break;
+        }
     }
+    ctrl::mark_done();
+    ExitCode::SUCCESS
 }
 
 // ---------------------------------------------------------------- gpu
@@ -218,10 +289,8 @@ impl Hold {
 pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode {
     // Validate before touching the hardware.
     if let Hold::Manual { cpu_rpm, gpu_rpm } = mode {
-        for rpm in [cpu_rpm, gpu_rpm] {
-            if let Err(e) = victus_core::device::rpm_to_units(rpm) {
-                return fail("fan set", e);
-            }
+        if let Err(e) = victus_core::device::check_manual_rpm(cpu_rpm, gpu_rpm) {
+            return fail("fan set", e);
         }
     }
     let Ok(dev) = connect(dry_run) else {

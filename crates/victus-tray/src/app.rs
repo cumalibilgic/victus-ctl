@@ -43,6 +43,8 @@ pub struct App<T: Transport> {
     pub dry_run: bool,
     /// Cached "start at login" state; `None` until first checked.
     pub autostart: Option<bool>,
+    /// Board / BIOS warning shown in the menu (see `victus_core::platform`).
+    pub platform_warning: Option<String>,
 }
 
 impl<T: Transport> App<T> {
@@ -55,6 +57,7 @@ impl<T: Transport> App<T> {
             last_error: None,
             dry_run,
             autostart: None,
+            platform_warning: None,
         }
     }
 
@@ -165,11 +168,7 @@ impl<T: Transport> App<T> {
             Some(s) => format!("CPU {} / GPU {} RPM", s.cpu_rpm(), s.gpu_rpm()),
             None => "RPM unavailable".into(),
         };
-        let gpu = self.gpu_preset().map_or("?", |p| match p {
-            GpuPreset::Base => "base",
-            GpuPreset::Balanced => "balanced",
-            GpuPreset::Performance => "performance",
-        });
+        let gpu = self.gpu_preset().map_or("?", |p| p.id());
         let mut t = format!("victus\n{rpm}\nFan {} | GPU {gpu}", self.fan.label());
         if self.dry_run {
             t.push_str("\nDRY RUN");
