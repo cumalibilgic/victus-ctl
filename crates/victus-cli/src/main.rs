@@ -11,10 +11,13 @@ const USAGE: &str = "\
 victus - HP Victus 16-r1xxx (board 8C99) control via the BIOS WMI interface
 
 USAGE:
-    victus status [--json]              Read board, fans, GPU modes and design data
+    victus status [--json]              Read board, fan speeds, GPU modes and
+                                        design data
     victus watch [--interval <s>]       Print fan speeds and GPU mode every <s>
                                         seconds (default 2) until Ctrl+C; read-only
-    victus fan auto                     Return fans to firmware control
+    victus fan auto                     Return fans to firmware control (they run
+                                        at 3000 RPM for ~2 min, then the firmware
+                                        takes over; they are never stopped)
     victus fan max                      Fans to max; held until Ctrl+C, then auto
     victus fan set <cpu_rpm> <gpu_rpm>  Manual speed, 1500-6000 RPM per fan
                                         (0 0 = auto); held until Ctrl+C, then auto

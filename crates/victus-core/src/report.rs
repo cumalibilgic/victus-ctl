@@ -1,5 +1,7 @@
 //! A snapshot of everything `victus status` reads, with a JSON rendering for
-//! scripts (`victus status --json`). Read-only: building one sends no writes.
+//! scripts (`victus status --json`). Read-only: building one sends no writes,
+//! and none of its reads (0x21, 0x28, 0x2D) affects a held fan mode. The fan
+//! count (0x10) is deliberately not read: it restarts the firmware fan timeout.
 
 use crate::device::{FanSpeeds, GpuModes, Victus};
 use crate::platform::Platform;
@@ -9,18 +11,16 @@ use crate::protocol::{Error, Transport};
 #[derive(Debug, Clone)]
 pub struct Status {
     pub platform: Platform,
-    pub fan_count: Result<u8, Error>,
     pub fan_speeds: Result<FanSpeeds, Error>,
     pub gpu_modes: Result<GpuModes, Error>,
     pub design_data: Result<Vec<u8>, Error>,
 }
 
 impl Status {
-    /// Performs every status read (0x10, 0x2D, 0x21, 0x28).
+    /// Performs every status read (0x2D, 0x21, 0x28).
     pub fn read<T: Transport>(dev: &Victus<T>, platform: Platform) -> Self {
         Self {
             platform,
-            fan_count: dev.fan_count(),
             fan_speeds: dev.fan_speeds(),
             gpu_modes: dev.gpu_modes(),
             design_data: dev.system_design_data(),
@@ -35,7 +35,6 @@ impl Status {
     /// `(what, error)` for each failed read.
     pub fn errors(&self) -> Vec<(&'static str, &Error)> {
         [
-            ("fan count", self.fan_count.as_ref().err()),
             ("fan speed", self.fan_speeds.as_ref().err()),
             ("GPU modes", self.gpu_modes.as_ref().err()),
             ("design data", self.design_data.as_ref().err()),
@@ -56,10 +55,6 @@ impl Status {
             json_str(&p.bios),
             json_str(p.support().id())
         );
-        let fan_count = self
-            .fan_count
-            .as_ref()
-            .map_or("null".into(), |n| n.to_string());
         let fan_rpm = self.fan_speeds.as_ref().map_or("null".into(), |s| {
             format!(r#"{{"cpu":{},"gpu":{}}}"#, s.cpu_rpm(), s.gpu_rpm())
         });
@@ -83,7 +78,7 @@ impl Status {
             .map(|(what, e)| json_str(&format!("{what}: {e}")))
             .collect();
         format!(
-            r#"{{"version":{},"platform":{platform},"fan_count":{fan_count},"fan_rpm":{fan_rpm},"gpu":{gpu},"design_data":{design},"errors":[{}]}}"#,
+            r#"{{"version":{},"platform":{platform},"fan_rpm":{fan_rpm},"gpu":{gpu},"design_data":{design},"errors":[{}]}}"#,
             json_str(env!("CARGO_PKG_VERSION")),
             errors.join(",")
         )
@@ -133,12 +128,17 @@ mod tests {
     #[test]
     fn status_json_has_every_field() {
         let m = MockTransport::new()
-            .respond(0x10, 0, &[2])
             .respond(0x2D, 0, &[25, 31])
             .respond(0x21, 0, &[0, 1, 1, 87])
             .respond(0x28, 0, &[0xE6, 0x00, 0x32]);
         let s = Status::read(&Victus::new(&m), platform());
         assert!(s.is_ok());
+        let sent: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();
+        assert_eq!(
+            sent,
+            [0x2D, 0x21, 0x28],
+            "no 0x10: it restarts the fan timeout"
+        );
         assert!(m.requests().iter().all(|r| !r.is_write()));
         assert_eq!(
             s.to_json(),
@@ -146,7 +146,7 @@ mod tests {
                 concat!(
                     r#"{{"version":"{}","#,
                     r#""platform":{{"model":"Victus by HP Gaming Laptop 16-r1xxx","board":"8C99","bios":"F.15","support":"tested"}},"#,
-                    r#""fan_count":2,"fan_rpm":{{"cpu":2500,"gpu":3100}},"#,
+                    r#""fan_rpm":{{"cpu":2500,"gpu":3100}},"#,
                     r#""gpu":{{"ctgp":0,"ppab":1,"dstate":1,"throttle_c":87,"preset":"balanced"}},"#,
                     r#""design_data":"E6 00 32","errors":[]}}"#
                 ),
@@ -158,7 +158,6 @@ mod tests {
     #[test]
     fn failed_reads_are_null_and_listed() {
         let m = MockTransport::new()
-            .respond(0x10, 0, &[2])
             .respond(0x2D, 0, &[25, 31])
             .respond(0x21, 5, &[]);
         let s = Status::read(&Victus::new(&m), Platform::default());

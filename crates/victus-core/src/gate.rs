@@ -104,7 +104,7 @@ mod tests {
         v.fan_auto().unwrap();
 
         let reached: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();
-        assert_eq!(reached, [0x21, 0x10], "only reads may reach the device");
+        assert_eq!(reached, [0x21], "only reads may reach the device");
 
         let blocked: Vec<(u32, Vec<u8>)> = gate
             .blocked()
@@ -115,8 +115,9 @@ mod tests {
             blocked,
             [
                 (0x22, vec![1, 1, 1, 87]),
+                (0x10, vec![0; 4]),
                 (0x27, vec![0; 4]),
-                (0x2E, vec![0, 0])
+                (0x2E, vec![30, 30])
             ]
         );
     }
@@ -133,7 +134,7 @@ mod tests {
 
         let reached: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();
         assert_eq!(reached, [0x10, 0x27]);
-        assert_eq!(*log.borrow(), [(0x10, Action::Read), (0x27, Action::Sent)]);
+        assert_eq!(*log.borrow(), [(0x10, Action::Sent), (0x27, Action::Sent)]);
         assert!(gate.blocked().is_empty());
     }
 }

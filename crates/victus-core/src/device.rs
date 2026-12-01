@@ -33,7 +33,8 @@ pub mod req {
         Request::new(ct::FAN_MAX_SET, 4, vec![on as u8, 0, 0, 0], OutSize::B4).expect("valid shape")
     }
 
-    /// 0x2E, Int0, Size 2, `{cpu, gpu}` in 100 RPM units; `{0,0}` = auto.
+    /// 0x2E, Int0, Size 2, `{cpu, gpu}` in 100 RPM units. Use through
+    /// [`Victus::set_fan_speed_units`], which refuses zero.
     pub fn fan_speed_set(cpu: u8, gpu: u8) -> Request {
         Request::new(ct::FAN_SPEED_SET, 2, vec![cpu, gpu], OutSize::B0).expect("valid shape")
     }
@@ -51,8 +52,16 @@ pub const FAN_RPM_LIMIT: u32 = 6000;
 /// lower target (or 0 for one fan only) could stop a fan under load.
 pub const FAN_RPM_MIN: u32 = 1500;
 
+/// Target that [`Victus::fan_auto`] leaves the fans at until the firmware
+/// takes over again (~2 min). Between the idle auto speed (~2200-2600 RPM)
+/// and max, so the fans never stop and are not left at full noise.
+pub const FAN_RELEASE_RPM: u32 = 3000;
+
+/// How long the firmware keeps a fan max or manual setting after the last
+/// write before it returns to its own automatic control. Measured 120-125 s.
+pub const FIRMWARE_FAN_TIMEOUT_S: u64 = 125;
+
 /// Checks a manual target pair: both within [`FAN_RPM_MIN`]..=[`FAN_RPM_LIMIT`].
-/// (`{0, 0}` means auto and is not a manual target; use [`Victus::fan_auto`].)
 pub fn check_manual_rpm(cpu_rpm: u32, gpu_rpm: u32) -> Result<(), Error> {
     for (fan, rpm) in [("CPU", cpu_rpm), ("GPU", gpu_rpm)] {
         if !(FAN_RPM_MIN..=FAN_RPM_LIMIT).contains(&rpm) {
@@ -215,6 +224,8 @@ impl<T: Transport> Victus<T> {
         Ok(data)
     }
 
+    /// 0x10. Note: this also restarts the firmware's fan timeout, so it is
+    /// not a side-effect-free read (see [`ct::FAN_COUNT`]).
     pub fn fan_count(&self) -> Result<u8, Error> {
         Ok(self.query_at_least(&req::fan_count(), 1)?[0])
     }
@@ -250,8 +261,14 @@ impl<T: Transport> Victus<T> {
         self.query(&req::fan_max_set(on)).map(|_| ())
     }
 
-    /// Raw 0x2E in 100 RPM units.
+    /// Raw 0x2E in 100 RPM units. Zero is refused for either fan: `{0,0}`
+    /// stops both fans on 8C99 / F.15 (see [`Victus::fan_auto`]).
     pub fn set_fan_speed_units(&self, cpu: u8, gpu: u8) -> Result<(), Error> {
+        if cpu == 0 || gpu == 0 {
+            return Err(Error::InvalidRequest(
+                "a fan speed of 0 is never sent (it stops the fan); use fan_auto".into(),
+            ));
+        }
         self.query(&req::fan_speed_set(cpu, gpu)).map(|_| ())
     }
 
@@ -264,11 +281,24 @@ impl<T: Transport> Victus<T> {
         self.set_fan_speed_units(cpu, gpu)
     }
 
-    /// Returns fans to firmware control: trigger + 0x27 `{0}`, then 0x2E `{0,0}`.
+    /// Hands the fans back to the firmware without ever stopping them.
+    ///
+    /// Sends trigger + 0x27 `{0}`, then 0x2E at [`FAN_RELEASE_RPM`] for both
+    /// fans, and nothing more. The firmware returns to its own automatic
+    /// control [`FIRMWARE_FAN_TIMEOUT_S`] after that last write (measured on
+    /// 8C99 / F.15: idle ~2200-2600 RPM afterwards, rising under load).
+    ///
+    /// Not used, measured on 8C99 / F.15:
+    /// - 0x2E `{0,0}` (what the Linux driver sends for "auto"): both fans went
+    ///   to 0 RPM within 10 s and stayed there at idle for over 3 minutes,
+    ///   with or without HP's service running.
+    /// - 0x27 `{0}` alone: fan max stays on.
+    ///
     /// Both writes are attempted even if the first fails; the first error is returned.
     pub fn fan_auto(&self) -> Result<(), Error> {
+        let units = rpm_to_units(FAN_RELEASE_RPM)?;
         let a = self.set_fan_max(false);
-        let b = self.set_fan_speed_units(0, 0);
+        let b = self.set_fan_speed_units(units, units);
         a.and(b)
     }
 
@@ -425,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn fan_auto_sends_max_off_then_speed_zero() {
+    fn fan_auto_lands_at_release_speed_and_never_sends_zero() {
         let m = writes_ok(MockTransport::new());
         Victus::new(&m).fan_auto().unwrap();
         assert_eq!(
@@ -433,9 +463,18 @@ mod tests {
             [
                 (0x10, 4, vec![0; 4], OutSize::B4),
                 (0x27, 4, vec![0, 0, 0, 0], OutSize::B4),
-                (0x2E, 2, vec![0, 0], OutSize::B0),
+                (0x2E, 2, vec![30, 30], OutSize::B0),
             ]
         );
+    }
+
+    #[test]
+    fn zero_fan_speed_is_never_sent() {
+        let m = writes_ok(MockTransport::new());
+        let v = Victus::new(&m);
+        assert!(v.set_fan_speed_units(0, 0).is_err());
+        assert!(v.set_fan_speed_units(30, 0).is_err());
+        assert!(m.requests().is_empty());
     }
 
     #[test]

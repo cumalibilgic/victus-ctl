@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use victus_core::device::{FAN_RELEASE_RPM, FIRMWARE_FAN_TIMEOUT_S};
 use victus_core::gate::{Action, Gate};
-use victus_core::protocol::ct;
 use victus_core::report::{hex, Status};
 use victus_core::wmi::WmiTransport;
 use victus_core::{platform, Error, GpuPreset, Request, Support, Victus};
@@ -56,10 +56,10 @@ pub fn platform_allows_writes(dry_run: bool, force: bool) -> bool {
     }
 }
 
-/// Connects and wraps the transport in a [`Gate`] that prints every write and
-/// (when `show_trigger`) every 0x10 trigger, which is a read but precedes 0x27.
-/// `quiet` suppresses the connection banner (for `status --json`).
-fn connect_with(dry_run: bool, show_trigger: bool, quiet: bool) -> Result<Dev, ExitCode> {
+/// Connects and wraps the transport in a [`Gate`] that prints every write
+/// (including the 0x10 trigger). `quiet` suppresses the connection banner
+/// (for `status --json`).
+fn connect_with(dry_run: bool, quiet: bool) -> Result<Dev, ExitCode> {
     let start = Instant::now();
     let t = WmiTransport::connect().map_err(|e| {
         eprintln!("error: {e}");
@@ -76,9 +76,6 @@ fn connect_with(dry_run: bool, show_trigger: bool, quiet: bool) -> Result<Dev, E
         );
     }
     let gate = Gate::new(t, dry_run, move |r: &Request, action| match action {
-        Action::Read if show_trigger && r.command_type() == ct::FAN_COUNT => {
-            println!("  -> trigger   : {r}");
-        }
         Action::Read => {}
         Action::Sent => println!("  -> sent      : {r}"),
         Action::Blocked => println!("  [dry-run] NOT sent: {r}"),
@@ -87,7 +84,7 @@ fn connect_with(dry_run: bool, show_trigger: bool, quiet: bool) -> Result<Dev, E
 }
 
 fn connect(dry_run: bool) -> Result<Dev, ExitCode> {
-    connect_with(dry_run, true, false)
+    connect_with(dry_run, false)
 }
 
 fn fmt_speeds(dev: &Dev) -> String {
@@ -102,6 +99,18 @@ fn fail(what: &str, e: Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// What happens after [`Victus::fan_auto`]: the fans are not stopped, they
+/// run at the release speed until the firmware takes over.
+fn handover_note(dev: &Dev) {
+    if dev.transport().is_dry_run() {
+        return;
+    }
+    println!(
+        "  Fans run at {FAN_RELEASE_RPM} RPM until the firmware resumes automatic control \
+         (~{FIRMWARE_FAN_TIMEOUT_S} s)."
+    );
+}
+
 fn dry_note(dev: &Dev) {
     if dev.transport().is_dry_run() {
         println!("  (dry run: the read-back shows the unchanged current state)");
@@ -112,7 +121,7 @@ fn dry_note(dev: &Dev) {
 
 pub fn status(json: bool) -> ExitCode {
     let start = Instant::now();
-    let Ok(dev) = connect_with(false, false, json) else {
+    let Ok(dev) = connect_with(false, json) else {
         return ExitCode::FAILURE;
     };
     let st = Status::read(&dev, platform::detect());
@@ -133,10 +142,6 @@ pub fn status(json: bool) -> ExitCode {
     if let Some(w) = st.platform.warning() {
         line("Warning", w);
     }
-    line(
-        "Fan count",
-        or_err(st.fan_count.as_ref().map(|n| n.to_string())),
-    );
     line(
         "Fan speed",
         or_err(st.fan_speeds.as_ref().map(|s| {
@@ -174,7 +179,7 @@ pub fn status(json: bool) -> ExitCode {
 
 /// Prints fan speeds and the GPU mode every `every` until Ctrl+C. Read-only.
 pub fn watch(every: Duration) -> ExitCode {
-    let Ok(dev) = connect_with(false, false, false) else {
+    let Ok(dev) = connect_with(false, false) else {
         return ExitCode::FAILURE;
     };
     ctrl::install();
@@ -246,7 +251,10 @@ impl Drop for FanGuard<'_> {
     fn drop(&mut self) {
         println!("Restoring automatic fan control...");
         match self.0.fan_auto() {
-            Ok(()) => println!("Read back      : {}", fmt_speeds(self.0)),
+            Ok(()) => {
+                println!("Read back      : {}", fmt_speeds(self.0));
+                handover_note(self.0);
+            }
             Err(e) => {
                 eprintln!("error: could not restore fan auto: {e}\nRun `victus fan auto` now.")
             }
@@ -262,6 +270,9 @@ pub fn fan_auto(dry_run: bool) -> ExitCode {
     println!("Setting fans to automatic");
     let r = dev.fan_auto();
     println!("Read back      : {}", fmt_speeds(&dev));
+    if r.is_ok() {
+        handover_note(&dev);
+    }
     dry_note(&dev);
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -311,11 +322,11 @@ pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode 
     println!("Read back      : {}", fmt_speeds(&dev));
 
     if dry_run {
-        let until = limit.map_or("Ctrl+C".to_string(), |d| {
-            format!("{} s or Ctrl+C", d.as_secs())
+        let until = limit.map_or("until Ctrl+C".to_string(), |d| {
+            format!("for {} s (or until Ctrl+C)", d.as_secs())
         });
         println!(
-            "[dry-run] would now hold this mode, re-sending it every {} s, for {until},\n\
+            "[dry-run] would now hold this mode {until}, re-sending it every {} s,\n\
              then restore auto with:",
             KEEPALIVE.as_secs()
         );
