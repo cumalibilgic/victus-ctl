@@ -11,6 +11,8 @@ pub const CMD_GM: u32 = 0x20008;
 /// Known `CommandType` values (with `Command` = [`CMD_GM`]).
 pub mod ct {
     /// Fan count. Also the "trigger" that must precede fan-max/profile writes.
+    /// It changes state: on 8C99 / F.15 it restarts the firmware's ~120 s
+    /// fan timeout (measured), so it counts as a write, not a read.
     pub const FAN_COUNT: u32 = 0x10;
     /// GPU modes read: `[ctgp, ppab, dstate, throttle °C]`.
     pub const GPU_MODES_GET: u32 = 0x21;
@@ -25,13 +27,15 @@ pub mod ct {
     pub const GPU_MODES_SET: u32 = 0x22;
     /// Fan max write: `{1,0,0,0}` on, `{0,0,0,0}` off. Needs the 0x10 trigger. Verified.
     pub const FAN_MAX_SET: u32 = 0x27;
-    /// Fan speed write: `{cpu, gpu}` in 100 RPM; `{0,0}` = auto. Both verified.
+    /// Fan speed write: `{cpu, gpu}` in 100 RPM. Verified. Never send `{0,0}`:
+    /// on 8C99 / F.15 it stops both fans for minutes (see `Victus::fan_auto`).
     pub const FAN_SPEED_SET: u32 = 0x2E;
 
     /// Command types that only read state. Everything else is treated as a
-    /// write (blocked by dry-run), including unknown types.
-    pub const READS: [u32; 5] = [
-        FAN_COUNT,
+    /// write (blocked by dry-run), including unknown types and [`FAN_COUNT`].
+    /// Measured on 8C99 / F.15: 0x21, 0x28 and 0x2D do not affect the
+    /// firmware's fan timeout.
+    pub const READS: [u32; 4] = [
         GPU_MODES_GET,
         FAN_MAX_GET,
         SYSTEM_DESIGN_DATA,
@@ -282,6 +286,7 @@ mod tests {
     #[test]
     fn unknown_command_types_count_as_writes() {
         for t in [
+            ct::FAN_COUNT,
             ct::FAN_MAX_SET,
             ct::FAN_SPEED_SET,
             ct::GPU_MODES_SET,

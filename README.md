@@ -17,11 +17,13 @@ no direct EC access, no WinRing0.
 | Feature                         | State                        |
 |---------------------------------|------------------------------|
 | `status` (fans, GPU modes, ...) | implemented, verified        |
-| Fan max / auto                  | implemented, verified (incl. restore on Ctrl+C and window close) |
+| Fan max / auto                  | implemented, verified (incl. restore on Ctrl+C; auto never stops the fans, see below) |
 | Fan manual speed                | implemented, verified (independent CPU/GPU targets) |
-| GPU power mode                  | implemented, verified (balanced/performance) |
-| Tray app                        | implemented, verified (GPU modes, fan max/auto, keep-alive, restore on Exit) |
+| GPU power mode                  | implemented, verified (base/balanced/performance) |
+| Tray app                        | implemented, verified (GPU modes, fan max/manual/auto, keep-alive, restore on Exit) |
 | Start at login (no UAC prompt)  | implemented                  |
+| Board check before writes       | implemented, verified on 8C99 (other boards refused, other BIOS versions warn) |
+| `status --json`, `watch`        | implemented, verified (read-only) |
 | MUX (Graphics Switcher)         | research notes only, no writes |
 
 ## Download
@@ -45,20 +47,61 @@ Run from an **elevated** terminal. The `hpqBIntM` WMI instance is invisible to
 non-admin processes, and the executable's manifest requests elevation.
 
 ```
-victus status
+victus status [--json]
+victus watch [--interval <s>]   # fan speeds and GPU mode every <s> s (default 2)
 victus gpu <base|balanced|performance>
 victus fan auto
 victus fan max [--for <s>]      # held until Ctrl+C (or <s> seconds), then auto
-victus fan set <cpu_rpm> <gpu_rpm>
+victus fan set <cpu_rpm> <gpu_rpm>   # 1500-6000 RPM each; `0 0` = auto
 victus fan timeout-test [--silent <s> | --poll <s>]
 ```
 
-Add `--dry-run` to any command to see the exact BIOS calls without sending
-writes. Every write is followed by a read-back. While `fan max` / `fan set`
-runs, the mode is re-sent every 30 s. On exit, Ctrl+C, window close or a
-panic, the fans are returned to automatic control (on Ctrl+C within
-~150 ms; the fans then spin down within seconds). A forced kill
-(`taskkill /F`) cannot be caught; run `victus fan auto` afterwards.
+`status` and `watch` only read, and their reads do not affect a held fan
+mode. Add `--dry-run` to any other command to see the exact BIOS calls
+without sending anything. Every write is followed by a read-back. While
+`fan max` / `fan set` runs, the mode is re-sent every 30 s.
+
+**Returning to auto.** On exit, Ctrl+C, window close or a panic (and with
+`victus fan auto`), the fans are set to 3000 RPM and the firmware takes them
+back into its own automatic control ~2 minutes later (measured 121-125 s).
+The fans never stop on the way: the obvious "auto" command (0x2E `{0,0}`)
+stopped both fans on this laptop, so it is never sent (see
+[Firmware notes](#firmware-notes-8c99--f15)). A forced kill (`taskkill /F`)
+cannot be caught: the held mode then stays until the firmware drops it ~2
+minutes after the last write, also without stopping the fans.
+
+Manual targets below 1500 RPM, or `0` for only one fan, are refused: the
+firmware idles at ~1600 RPM and a stopped fan under load is not something a
+typo should cause. `victus fan set 0 0` is the same as `victus fan auto`.
+
+### Board check
+
+Before any command that can write (`fan`, `gpu`), `victus` reads the board
+and BIOS version from `HKLM\HARDWARE\DESCRIPTION\System\BIOS` and shows them
+in `victus status`:
+
+| Board / BIOS            | Behaviour                                           |
+|-------------------------|-----------------------------------------------------|
+| 8C99 / F.15             | runs normally                                       |
+| 8C99 / other version    | runs, with a warning                                |
+| any other board         | refuses writes (exit code 3); `--dry-run` and `status` still work, `--force` overrides at your own risk |
+
+### Scripting
+
+`victus status --json` prints a single JSON object; failed reads are `null`
+and listed under `errors`, and the exit code is non-zero if any read failed.
+
+```powershell
+PS> $s = victus status --json | ConvertFrom-Json
+PS> $s.fan_rpm.cpu, $s.gpu.preset, $s.platform.support
+2500
+balanced
+tested
+```
+
+```json
+{"version":"0.3.0","platform":{"model":"Victus by HP Gaming Laptop 16-r1xxx","board":"8C99","bios":"F.15","support":"tested"},"fan_rpm":{"cpu":2500,"gpu":3100},"gpu":{"ctgp":0,"ppab":1,"dstate":1,"throttle_c":87,"preset":"balanced"},"design_data":"E6 00 32 01 01 C8 01 06 23","errors":[]}
+```
 
 ## Tray app
 
@@ -70,9 +113,12 @@ The menu offers GPU Balanced / Performance, Fan Auto / Max / Manual
 
 - Starting it only reads; the BIOS is written only when you pick a menu item.
 - A held fan mode is re-sent every 30 s and after resume from sleep. Fans go
-  back to auto on Exit, Windows shutdown/logoff and on a panic.
+  back to auto on Exit, Windows shutdown/logoff and on a panic (via 3000 RPM,
+  as described under Usage).
 - Writes and errors are logged to `%LOCALAPPDATA%\victus-ctl\tray.log`.
 - `victus-tray --dry-run` shows the full UI but never sends writes.
+- On a board other than 8C99 it does not start (unless `--dry-run` or
+  `--force`); with a different BIOS version the menu shows a warning.
 
 Start at login without a UAC prompt (a Task Scheduler task with "run with
 highest privileges", allowed on battery, no time limit):
@@ -113,8 +159,13 @@ Measured on the test laptop with `Get-Process` (working set), 2026-11-30:
   | no commands for 100 s              | still at max                    |
   | no commands for 125 s              | reverted (~1600 RPM)            |
 
-  Reads do **not** reset the timer; only re-sending the mode does. `victus`
-  re-sends trigger + 0x27 every 30 s while holding fan max (4x margin).
+  Re-sending the mode resets the timer, and so does the 0x10 "trigger" on
+  its own, even though it looks like a read (fan count). Fan speed (0x2D),
+  GPU mode (0x21) and design data (0x28) reads do not, measured with a
+  manual target and one read every 5 s: the firmware reverted at 121-126 s
+  in each case. `victus` therefore treats 0x10 as a write (`status` does not
+  send it, `--dry-run` withholds it). It re-sends trigger + 0x27 every 30 s
+  while holding fan max (4x margin).
   With OMEN Gaming Hub running, results were erratic (reverted at 100 s,
   still at max at 125 s), because the Hub also talks to the BIOS.
 - Manual speed (0x2E `{cpu, gpu}` in 100 RPM units) is applied as sent,
@@ -126,9 +177,24 @@ Measured on the test laptop with `Get-Process` (working set), 2026-11-30:
   | 3000 / 3000        | 3000 / 3000 for 60 s        |
   | 4500 / 2000        | 4500 (±100) / 2000 for 60 s |
 
-  A target held for 30 s without re-sending stayed in effect, so any firmware
-  timeout is longer than 30 s; the exact value was not measured. `victus`
-  re-sends it every 30 s like fan max.
+  A manual target is dropped by the same firmware timeout as fan max: a
+  single write of 3000 / 3000 held until 120 s and was replaced by automatic
+  control at 121-125 s (measured three times). `victus` re-sends it every
+  30 s like fan max.
+- **Returning to automatic control** (measured 2026-12-02):
+
+  | Sequence after fan max or manual                | Result                                   |
+  |-------------------------------------------------|------------------------------------------|
+  | trigger + 0x27 `{0}` + 0x2E `{0,0}` (v0.2.0, and what the Linux `hp-wmi` driver sends) | both fans **0 RPM** within 10 s, still 0 after 3 min at idle, also with HP's `HPOmenCap` service running |
+  | trigger + 0x27 `{0}` only                       | fan max stays on                          |
+  | no further writes (firmware timeout)            | automatic control after ~120 s: 2200-2600 RPM at idle, rising under load |
+  | trigger + 0x27 `{0}` + 0x2E `{30,30}`, then nothing (v0.3.0) | 3000 / 3000 RPM, then automatic control at 121-125 s |
+
+  At the moment the firmware takes over, one 1 s sample reads 0 RPM and the
+  fans are back at idle speed 4-5 s later; this happens on every firmware
+  timeout, with or without victus. In automatic control the fans react to
+  load with a delay: under full load on all 28 threads they stayed at idle
+  speed for ~45 s, then rose to ~3900 / 4200 RPM.
 
 ## Build
 
@@ -138,11 +204,21 @@ cargo test
 ```
 
 Requires the Rust MSVC toolchain (`stable-x86_64-pc-windows-msvc`).
+The tests run against a mock transport and need neither the laptop nor
+administrator rights.
+
+## Reporting results and bugs
+
+Hardware reports are the most useful contribution: please open an
+[issue](https://github.com/cumalibilgic/victus-ctl/issues/new/choose) with the
+output of `victus status` (it includes the board and BIOS version). Changes
+are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Layout
 
 - `crates/victus-core`: WMI transport (`IWbemServices::ExecMethod` on
-  `root\wmi : hpqBIntM`), typed commands, a mock transport and unit tests.
+  `root\wmi : hpqBIntM`), typed commands, board detection, the status
+  report (text and JSON), a mock transport and unit tests.
 - `crates/victus-cli`: the `victus` command-line tool.
 - `crates/victus-tray`: the tray app (pure Win32, no GUI framework).
 
@@ -175,10 +251,14 @@ erişmez, WinRing0 kullanmaz.
 
 ### Ne yapar
 
-- Fan hızlarını ve GPU güç modunu okur (`victus status`).
+- Fan hızlarını ve GPU güç modunu okur (`victus status`, betikler için
+  `victus status --json`, canlı izleme için `victus watch`).
 - GPU güç modu: **Balanced** veya **Performance**.
 - Fan: **Max**, **Auto** veya **manuel hız** (CPU ve GPU fanı ayrı ayrı,
-  100 RPM adımlarla).
+  100 RPM adımlarla, fan başına 1500-6000 RPM).
+- Yazmadan önce anakartı kontrol eder: 8C99 değilse BIOS'a yazmayı reddeder
+  (`--force` ile riski size ait olmak üzere geçilebilir), BIOS sürümü F.15
+  değilse uyarır.
 - Bildirim alanında simge: renkler fan ve GPU modunu, ipucu fan hızlarını
   gösterir; menüden mod değiştirilir.
 - Kaynak kullanımı: OMEN Gaming Hub'ın arka plan servisleri ~433 MB RAM
@@ -197,17 +277,28 @@ Komutları **yönetici** terminalinde çalıştırın (WMI arayüzü yönetici o
 süreçlere görünmez):
 
 ```
-victus status
-victus gpu <balanced|performance>
+victus status [--json]
+victus watch [--interval <s>]
+victus gpu <base|balanced|performance>
 victus fan auto
 victus fan max [--for <s>]
 victus fan set <cpu_rpm> <gpu_rpm>
 ```
 
-Her komuta `--dry-run` eklenirse BIOS'a ne gönderileceği yazdırılır ama
-yazma yapılmaz. Her yazmadan sonra değer geri okunur. `fan max` açıkken mod
-30 saniyede bir yeniden gönderilir (firmware ~120 s sonra kendiliğinden
-bırakıyor). Çıkışta, Ctrl+C'de ve pencere kapatılınca fanlar otomatiğe döner.
+`status` ve `watch` yalnızca okur. Diğer komutlara `--dry-run` eklenirse
+BIOS'a ne gönderileceği yazdırılır ama hiçbir şey gönderilmez. Her yazmadan
+sonra değer geri okunur. `fan max` açıkken mod 30 saniyede bir yeniden
+gönderilir (firmware ~120 s sonra kendiliğinden bırakıyor).
+`fan max --for <s>` / `fan set ... --for <s>` modu <s> saniye tutup
+otomatiğe döner.
+
+**Otomatiğe dönüş:** Çıkışta, Ctrl+C'de, pencere kapatılınca ve
+`victus fan auto` ile fanlar 3000 RPM'e alınır; firmware ~2 dakika sonra
+(ölçülen 121-125 s) kendi otomatik kontrolüne geçer. Fanlar bu sırada hiç
+durmaz. 0.2.0 sürümünün kullandığı "otomatik" komutu (0x2E `{0,0}`) bu
+laptopta iki fanı da durduruyordu; artık hiç gönderilmez. `taskkill /F` ile
+zorla kapatılırsa tutulan mod, firmware son yazmadan ~2 dakika sonra
+bırakana kadar sürer; fanlar yine durmaz.
 
 `victus-tray.exe` bildirim alanına simge koyar. Oturum açılışında UAC
 sormadan başlaması için:
@@ -218,3 +309,8 @@ victus-tray --uninstall
 ```
 
 Kayıt dosyası: `%LOCALAPPDATA%\victus-ctl\tray.log`.
+
+Sonuç ve hata bildirimleri için
+[issue](https://github.com/cumalibilgic/victus-ctl/issues/new/choose) açın;
+`victus status` çıktısını eklemeniz yeterli. Değişiklikler
+[CHANGELOG.md](CHANGELOG.md) dosyasında.

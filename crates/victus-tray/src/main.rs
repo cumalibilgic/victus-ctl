@@ -25,7 +25,7 @@ mod win {
 
     use victus_core::gate::{Action, Gate};
     use victus_core::wmi::WmiTransport;
-    use victus_core::{Error, GpuPreset, Victus};
+    use victus_core::{platform, Error, GpuPreset, Support, Victus};
     use victus_tray::app::{App, FanMode, FAN_HELD, MANUAL_PRESETS};
     use victus_tray::{autostart, icon, log};
     use windows::core::{w, HSTRING, PCWSTR};
@@ -71,8 +71,9 @@ mod win {
     }
     static DRY_RUN: AtomicBool = AtomicBool::new(false);
 
-    const USAGE: &str = "victus-tray [--dry-run] [--install | --uninstall]\n\n\
+    const USAGE: &str = "victus-tray [--dry-run] [--force] [--install | --uninstall]\n\n\
         --dry-run    Show the tray, but never send BIOS writes (they are logged)\n\
+        --force      Start on a board other than 8C99 (dangerous)\n\
         --install    Start this executable at login (Task Scheduler, no UAC prompt)\n\
         --uninstall  Remove the login task";
 
@@ -217,7 +218,7 @@ mod win {
     fn show_menu(hwnd: HWND) {
         // Snapshot the state, then release the borrow: TrackPopupMenu runs a
         // modal loop during which timers re-enter the window procedure.
-        let Some((fan, gpu, speeds, err, dry, autostart_cached)) = with_app(|a| {
+        let Some((fan, gpu, speeds, err, dry, autostart_cached, warning)) = with_app(|a| {
             a.refresh();
             (
                 a.fan,
@@ -226,6 +227,7 @@ mod win {
                 a.last_error.clone(),
                 a.dry_run,
                 a.autostart,
+                a.platform_warning.clone(),
             )
         }) else {
             return;
@@ -245,6 +247,10 @@ mod win {
             append(menu, 0, &rpm, false, false);
             if dry {
                 append(menu, 0, "DRY RUN: BIOS writes are not sent", false, false);
+            }
+            if let Some(w) = &warning {
+                let w: String = w.chars().take(90).collect();
+                append(menu, 0, &format!("Warning: {w}"), false, false);
             }
             if let Some(e) = &err {
                 let e: String = e.chars().take(90).collect();
@@ -460,9 +466,11 @@ mod win {
     pub fn run() -> i32 {
         let start = Instant::now();
         let mut dry_run = false;
+        let mut force = false;
         for a in std::env::args().skip(1) {
             match a.as_str() {
                 "--dry-run" => dry_run = true,
+                "--force" => force = true,
                 "--install" => {
                     return match autostart::install() {
                         Ok(()) => {
@@ -495,6 +503,23 @@ mod win {
         }
         DRY_RUN.store(dry_run, Ordering::SeqCst);
         std::panic::set_hook(Box::new(|info| log::line(&format!("PANIC {info}"))));
+
+        let machine = platform::detect();
+        let platform_warning = machine.warning();
+        if let Some(w) = &platform_warning {
+            log::line(&format!("WARNING {w} ({machine})"));
+            if machine.support() == Support::Unsupported && !dry_run && !force {
+                message_box(
+                    &format!(
+                        "{w}.\n\nDetected: {machine}\n\n\
+                         victus-tray will not start. Use --dry-run to look around without \
+                         writes, or --force to start anyway at your own risk."
+                    ),
+                    true,
+                );
+                return 1;
+            }
+        }
 
         unsafe {
             let _mutex = CreateMutexW(None, true, w!("Local\\victus-tray-single-instance"));
@@ -551,6 +576,7 @@ mod win {
             }
 
             let mut app = App::new(dev, dry_run);
+            app.platform_warning = platform_warning;
             app.refresh();
             APP.with(|a| *a.borrow_mut() = Some(app));
             sync_tray(hwnd, true);

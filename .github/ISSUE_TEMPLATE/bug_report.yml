@@ -1,0 +1,47 @@
+name: Bug report
+description: Something does not work as described in the README.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If the fans are stuck after a crash, run `victus fan auto` from an elevated terminal first.
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `victus status`
+      description: Run it from an elevated terminal. It shows the board and BIOS version.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: victus-ctl version
+      description: Output of `victus --version`.
+      placeholder: victus 0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, its full output, and what you expected instead.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Tray log (if the tray app is involved)
+      description: The relevant lines from `%LOCALAPPDATA%\victus-ctl\tray.log`.
+      render: text
+  - type: dropdown
+    id: omen
+    attributes:
+      label: Is OMEN Gaming Hub running?
+      description: The Hub also talks to the BIOS and can override fan settings.
+      options:
+        - "No"
+        - "Yes"
+        - Not sure

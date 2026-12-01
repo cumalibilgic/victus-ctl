@@ -11,11 +11,16 @@ const USAGE: &str = "\
 victus - HP Victus 16-r1xxx (board 8C99) control via the BIOS WMI interface
 
 USAGE:
-    victus status                       Read fans, GPU modes and design data
-    victus fan auto                     Return fans to firmware control
+    victus status [--json]              Read board, fan speeds, GPU modes and
+                                        design data
+    victus watch [--interval <s>]       Print fan speeds and GPU mode every <s>
+                                        seconds (default 2) until Ctrl+C; read-only
+    victus fan auto                     Return fans to firmware control (they run
+                                        at 3000 RPM for ~2 min, then the firmware
+                                        takes over; they are never stopped)
     victus fan max                      Fans to max; held until Ctrl+C, then auto
-    victus fan set <cpu_rpm> <gpu_rpm>  Manual speed, 0-6000 RPM per fan;
-                                        held until Ctrl+C, then auto
+    victus fan set <cpu_rpm> <gpu_rpm>  Manual speed, 1500-6000 RPM per fan
+                                        (0 0 = auto); held until Ctrl+C, then auto
     victus fan timeout-test [--silent <s> | --poll <s>]
                                         Fan max without keep-alive, to measure
                                         when the firmware reverts (default
@@ -26,10 +31,13 @@ USAGE:
 OPTIONS:
     --dry-run      Perform reads, print writes without sending them
     --for <s>      fan max / fan set: hold for <s> seconds, then auto
+    --json         status: print one JSON object instead of text
+    --force        Allow writes on a board other than 8C99 (dangerous)
     -h, --help     Show this help
     -V, --version  Show version
 
-Every write is followed by a read-back. Requires administrator rights.";
+Every write is followed by a read-back. Requires administrator rights.
+Writes are refused unless the board is 8C99 (the only one verified).";
 
 fn main() -> ExitCode {
     let mut opts = Opts::default();
@@ -38,6 +46,8 @@ fn main() -> ExitCode {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--dry-run" => opts.dry_run = true,
+            "--json" => opts.json = true,
+            "--force" => opts.force = true,
             "--for" => match it.next().and_then(|s| s.parse::<u64>().ok()) {
                 Some(s) if (1..=86_400).contains(&s) => opts.hold_for = Some(s),
                 _ => return usage_error("--for needs a number of seconds (1-86400)"),
@@ -63,6 +73,10 @@ fn main() -> ExitCode {
 #[derive(Default, Clone, Copy)]
 struct Opts {
     dry_run: bool,
+    /// `--json`: machine-readable `status`.
+    json: bool,
+    /// `--force`: send writes even on an unsupported board.
+    force: bool,
     /// `--for <s>`: hold a fan mode this long, then restore auto.
     hold_for: Option<u64>,
 }
@@ -79,9 +93,22 @@ fn run(argv: &[&str], opts: Opts) -> ExitCode {
     if limit.is_some() && !is_hold {
         return usage_error("--for only applies to `fan max` and `fan set`");
     }
+    let is_status = matches!(argv, [] | ["status"]);
+    if opts.json && !is_status {
+        return usage_error("--json only applies to `status`");
+    }
+    let writes = matches!(argv, ["fan", ..] | ["gpu", ..]);
+    if writes && !commands::platform_allows_writes(dry_run, opts.force) {
+        return ExitCode::from(3);
+    }
 
     match argv {
-        [] | ["status"] => commands::status(),
+        [] | ["status"] => commands::status(opts.json),
+        ["watch"] => commands::watch(Duration::from_secs(2)),
+        ["watch", "--interval", secs] => match secs.parse::<u64>() {
+            Ok(s) if (1..=60).contains(&s) => commands::watch(Duration::from_secs(s)),
+            _ => usage_error("--interval needs a number of seconds (1-60)"),
+        },
         ["fan", "auto"] => commands::fan_auto(dry_run),
         ["fan", "max"] => commands::fan_hold(Hold::Max, limit, dry_run),
         ["fan", "set", cpu, gpu] => match (cpu.parse(), gpu.parse()) {
@@ -106,11 +133,9 @@ fn run(argv: &[&str], opts: Opts) -> ExitCode {
                 _ => usage_error("use --silent <1-600> or --poll <1-60>"),
             }
         }
-        ["gpu", mode] => match *mode {
-            "base" => commands::gpu(GpuPreset::Base, dry_run),
-            "balanced" => commands::gpu(GpuPreset::Balanced, dry_run),
-            "performance" => commands::gpu(GpuPreset::Performance, dry_run),
-            _ => usage_error("gpu mode must be base, balanced or performance"),
+        ["gpu", mode] => match GpuPreset::from_id(mode) {
+            Some(p) => commands::gpu(p, dry_run),
+            None => usage_error("gpu mode must be base, balanced or performance"),
         },
         _ => usage_error(&format!("unknown command: {}", argv.join(" "))),
     }

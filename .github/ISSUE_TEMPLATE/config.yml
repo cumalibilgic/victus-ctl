@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: README (supported hardware, usage, firmware notes)
+    url: https://github.com/cumalibilgic/victus-ctl#readme
+    about: Please check the README first. Only board 8C99 with BIOS F.15 has been tested.

@@ -34,7 +34,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Test
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build
         run: cargo build --release --locked
