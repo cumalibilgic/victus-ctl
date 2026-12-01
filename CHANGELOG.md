@@ -6,6 +6,20 @@ change behaviour.
 
 ## [0.3.0] - unreleased
 
+### Fixed
+
+- **Returning to automatic fan control stopped both fans.** `victus fan auto`
+  and every restore path (exit, Ctrl+C, window close, tray Exit, shutdown)
+  sent 0x2E `{0,0}`. Measured on 8C99 / F.15, this put both fans at 0 RPM
+  within 10 s, and they stayed there for over 3 minutes at idle, with or
+  without HP's service running. Restoring now sets both fans to 3000 RPM and
+  lets the firmware take over ~2 minutes later; `{0,0}` is never sent.
+- The 0x10 "trigger" restarts the firmware's ~120 s fan timeout, so it is now
+  treated as a write: `status` no longer sends it (the JSON `fan_count` field
+  is gone) and `--dry-run` withholds it.
+- README (Turkish): the usage block was missing `gpu base` and `--for`.
+- Dry-run message for held fan modes ("for Ctrl+C").
+
 ### Added
 
 - Board check before writes. The board and BIOS version are read from
@@ -22,15 +36,22 @@ change behaviour.
 
 ### Changed
 
+- After `fan auto` or any restore, the fans run at 3000 RPM for ~2 minutes
+  before the firmware's automatic control takes over.
+- After a forced kill (`taskkill /F`), running `victus fan auto` is no longer
+  needed: the firmware drops the held mode ~2 minutes after the last write.
 - Manual fan targets must be 1500-6000 RPM for each fan. A single `0` (one
   fan stopped) or a value below the ~1600 RPM idle speed is refused before
   anything is sent. `victus fan set 0 0` still means auto.
 - `victus gpu` accepts mode names in any case (`Performance`).
 - CI builds with `--locked`.
 
-### Fixed
+### Verified on hardware (8C99 / F.15)
 
-- README (Turkish): the usage block was missing `gpu base` and `--for`.
+- `status`, `status --json`, `watch`, every `--dry-run`, `gpu base`,
+  manual fan targets, the firmware timeout for manual targets (121-125 s),
+  Ctrl+Break restore, forced kill, and the tray (GPU modes, fan max, manual,
+  auto, Exit while holding a fan mode).
 
 ## [0.2.0] - 2026-11-30
 
