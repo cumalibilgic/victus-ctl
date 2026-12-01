@@ -4,7 +4,7 @@ All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may
 change behaviour.
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-02
 
 ### Fixed
 
@@ -79,6 +79,6 @@ First release.
 - CI (rustfmt, clippy, tests, release build) and a release workflow.
 - MUX (Graphics Switcher) research notes, README in English and Turkish.
 
-[0.3.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cumalibilgic/victus-ctl/releases/tag/v0.1.0
