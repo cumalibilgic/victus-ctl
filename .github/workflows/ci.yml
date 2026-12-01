@@ -33,9 +33,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: test
         # Unit tests run against the mock transport; no hardware or admin rights needed.
-        run: cargo test
+        run: cargo test --locked
       - name: build (release)
-        run: cargo build --release
+        run: cargo build --release --locked

@@ -1,0 +1,29 @@
+name: Hardware report
+description: Results from a board or BIOS version other than 8C99 / F.15, or a new measurement.
+labels: [needs-hardware]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        On a board other than 8C99, writes are refused by design. `victus status` and `--dry-run` are safe to share. Please do not use `--force` just to fill in this form.
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `victus status`
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Exact laptop model
+      placeholder: Victus by HP Gaming Laptop 16-r1xxx
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: What you tested and what happened
+      description: Commands, read-back values, RPM over time, anything that differed from the README.
+    validations:
+      required: true
