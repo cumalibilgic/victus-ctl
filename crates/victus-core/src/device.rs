@@ -1,7 +1,6 @@
 //! Typed commands on top of a [`Transport`].
 //!
-//! Write commands only use shapes verified on board 8C99 / BIOS F.15, except
-//! manual fan speeds (0x2E with non-zero values), which are marked as such.
+//! Write commands only use shapes verified on board 8C99 / BIOS F.15.
 
 use crate::protocol::{ct, Error, OutSize, Request, Transport};
 
@@ -47,6 +46,23 @@ pub mod req {
 
 /// Highest manual fan target accepted. Fan max measured ~5800-6000 RPM.
 pub const FAN_RPM_LIMIT: u32 = 6000;
+
+/// Lowest manual fan target accepted. The firmware idles at ~1600 RPM; a
+/// lower target (or 0 for one fan only) could stop a fan under load.
+pub const FAN_RPM_MIN: u32 = 1500;
+
+/// Checks a manual target pair: both within [`FAN_RPM_MIN`]..=[`FAN_RPM_LIMIT`].
+/// (`{0, 0}` means auto and is not a manual target; use [`Victus::fan_auto`].)
+pub fn check_manual_rpm(cpu_rpm: u32, gpu_rpm: u32) -> Result<(), Error> {
+    for (fan, rpm) in [("CPU", cpu_rpm), ("GPU", gpu_rpm)] {
+        if !(FAN_RPM_MIN..=FAN_RPM_LIMIT).contains(&rpm) {
+            return Err(Error::InvalidRequest(format!(
+                "{fan} fan speed {rpm} RPM is outside {FAN_RPM_MIN}-{FAN_RPM_LIMIT} RPM"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Converts RPM to the firmware's 100 RPM unit (rounded to nearest).
 pub fn rpm_to_units(rpm: u32) -> Result<u8, Error> {
@@ -101,6 +117,24 @@ pub enum GpuPreset {
 }
 
 impl GpuPreset {
+    pub const ALL: [GpuPreset; 3] = [GpuPreset::Base, GpuPreset::Balanced, GpuPreset::Performance];
+
+    /// Short machine-readable name, as accepted by `victus gpu <id>`.
+    pub fn id(self) -> &'static str {
+        match self {
+            GpuPreset::Base => "base",
+            GpuPreset::Balanced => "balanced",
+            GpuPreset::Performance => "performance",
+        }
+    }
+
+    /// Parses [`GpuPreset::id`].
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.id().eq_ignore_ascii_case(s))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             GpuPreset::Base => "base (power-on default)",
@@ -224,6 +258,7 @@ impl<T: Transport> Victus<T> {
     /// Fan max off, then a manual target. Verified on 8C99 / F.15: each fan
     /// settles on its target within ~5-10 s and the two are independent.
     pub fn set_fan_manual(&self, cpu_rpm: u32, gpu_rpm: u32) -> Result<(), Error> {
+        check_manual_rpm(cpu_rpm, gpu_rpm)?;
         let (cpu, gpu) = (rpm_to_units(cpu_rpm)?, rpm_to_units(gpu_rpm)?);
         self.set_fan_max(false)?;
         self.set_fan_speed_units(cpu, gpu)
@@ -434,6 +469,28 @@ mod tests {
         let m = writes_ok(MockTransport::new());
         assert!(Victus::new(&m).set_fan_manual(6100, 2000).is_err());
         assert!(m.requests().is_empty());
+    }
+
+    #[test]
+    fn manual_fan_rejects_targets_below_minimum() {
+        let m = writes_ok(MockTransport::new());
+        let v = Victus::new(&m);
+        assert!(v.set_fan_manual(0, 3000).is_err(), "one fan stopped");
+        assert!(v.set_fan_manual(3000, FAN_RPM_MIN - 1).is_err());
+        assert!(m.requests().is_empty());
+        v.set_fan_manual(FAN_RPM_MIN, FAN_RPM_LIMIT).unwrap();
+    }
+
+    #[test]
+    fn gpu_preset_ids_round_trip() {
+        for p in GpuPreset::ALL {
+            assert_eq!(GpuPreset::from_id(p.id()), Some(p));
+        }
+        assert_eq!(
+            GpuPreset::from_id("Performance"),
+            Some(GpuPreset::Performance)
+        );
+        assert_eq!(GpuPreset::from_id("turbo"), None);
     }
 
     #[test]
