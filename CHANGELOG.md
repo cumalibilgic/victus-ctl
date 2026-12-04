@@ -4,6 +4,48 @@ All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may
 change behaviour.
 
+## [0.4.0] - Unreleased
+
+### Added
+
+- **Temperatures** in `victus status`, `status --json` (`temperatures`),
+  `victus watch` and the tray tooltip and menu. None of them is a BIOS call,
+  so they never affect a held fan mode.
+  - GPU: from the graphics driver (WDDM performance data, as in Task
+    Manager); no extra software. Verified on the RTX 4070 Laptop GPU.
+  - CPU: from LibreHardwareMonitor or OpenHardwareMonitor over WMI while one
+    of them runs ("CPU Package"). Windows exposes the CPU die temperature
+    only to kernel drivers, and victus installs none.
+- Warning before `fan` / `gpu` writes, in `victus status` and in the tray
+  menu when OMEN Gaming Hub (`OmenCap.exe`,
+  `OmenCommandCenterBackground.exe`) runs, and in the CLI when
+  `victus-tray` runs: both write the same BIOS settings and can override
+  the CLI's fan mode.
+
+### Fixed
+
+- Tray: one failed periodic read left the tooltip at "Error - open menu"
+  until the next menu action. A read error now clears on the next
+  successful read and is logged once instead of every 5 s.
+- `victus-tray --install` ignored `--force` / `--dry-run`, and so did
+  **Start at login** in the menu, so on a board that needs `--force` the
+  login task did not start. The flags are now passed to the task, in either
+  order (`--force --install` or `--install --force`).
+- Tray log: at 256 KB the log was deleted; it is now kept as `tray.log.1`.
+- `fan max --for <s>` / `fan set ... --for <s>` could panic on a duration
+  underflow if the limit passed between two clock reads (the fans were
+  still restored by the guard).
+
+### Not used (measured on 8C99 / F.15)
+
+- The HP BIOS temperature query 0x23 (OmenMon's "GetTemperature") answers
+  with ~49 °C, but stayed at 48-50 °C under a full all-core load that
+  raised the fans from 2500 to 4100 RPM: it is not the CPU. Whether it
+  restarts the firmware fan timeout could not be measured while OMEN Gaming
+  Hub was running, so it is not sent.
+- The ACPI thermal zones (`MSAcpi_ThermalZoneTemperature`) are static
+  (27.9 °C and 10.1 °C).
+
 ## [0.3.0] - 2026-12-02
 
 ### Fixed
@@ -79,6 +121,7 @@ First release.
 - CI (rustfmt, clippy, tests, release build) and a release workflow.
 - MUX (Graphics Switcher) research notes, README in English and Turkish.
 
+[0.4.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.3.0...main
 [0.3.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cumalibilgic/victus-ctl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cumalibilgic/victus-ctl/releases/tag/v0.1.0

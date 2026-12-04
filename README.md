@@ -24,6 +24,9 @@ no direct EC access, no WinRing0.
 | Start at login (no UAC prompt)  | implemented                  |
 | Board check before writes       | implemented, verified on 8C99 (other boards refused, other BIOS versions warn) |
 | `status --json`, `watch`        | implemented, verified (read-only) |
+| GPU temperature                 | implemented, verified (graphics driver, no BIOS call) |
+| CPU temperature                 | implemented, only while LibreHardwareMonitor runs (see [Temperatures](#temperatures)) |
+| Warning when OMEN Gaming Hub / the tray also control the fans | implemented |
 | MUX (Graphics Switcher)         | research notes only, no writes |
 
 ## Download
@@ -48,7 +51,7 @@ non-admin processes, and the executable's manifest requests elevation.
 
 ```
 victus status [--json]
-victus watch [--interval <s>]   # fan speeds and GPU mode every <s> s (default 2)
+victus watch [--interval <s>]   # fan speeds, GPU mode and temperatures every <s> s (default 2)
 victus gpu <base|balanced|performance>
 victus fan auto
 victus fan max [--for <s>]      # held until Ctrl+C (or <s> seconds), then auto
@@ -86,10 +89,42 @@ in `victus status`:
 | 8C99 / other version    | runs, with a warning                                |
 | any other board         | refuses writes (exit code 3); `--dry-run` and `status` still work, `--force` overrides at your own risk |
 
+### Temperatures
+
+`victus status`, `victus watch` and the tray show temperatures. None of them
+comes from a BIOS call, so reading them never affects a held fan mode.
+
+| Sensor | Source | Notes |
+|--------|--------|-------|
+| GPU    | the graphics driver (WDDM performance data, the same source as Task Manager) | no extra software; a GPU that is asleep (Optimus) reports nothing |
+| CPU    | [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) or OpenHardwareMonitor over WMI, while it runs | the "CPU Package" sensor; otherwise "unavailable" |
+
+Why the CPU needs another program: Windows only exposes the CPU die
+temperature to kernel drivers (it is read from a CPU register), and victus
+deliberately installs none. The ACPI thermal zones Windows does expose are
+static on this laptop (27.9 °C and 10.1 °C, unchanged under load). The HP
+BIOS answers a temperature query (0x23, used by OmenMon), but on 8C99 / F.15
+that value is not the CPU: it stayed at 48-50 °C under a full all-core load
+that pushed the fans from 2500 to 4100 RPM. victus does not send it, because
+it is not yet known whether it restarts the firmware fan timeout as 0x10
+does. While LibreHardwareMonitor runs (it loads its own driver; its WMI
+provider is on by default), victus picks its value up within a minute.
+
+### Other programs that set the fans
+
+Before a `fan` or `gpu` command, and in `victus status`, victus warns if
+OMEN Gaming Hub (`OmenCap.exe`, `OmenCommandCenterBackground.exe`) or
+`victus-tray` is running. Both write the same BIOS settings: the Hub can
+override a mode at any time, and the tray re-sends a held fan mode every
+30 s, which overrides `victus fan ...`. The tray menu shows the Hub warning
+too.
+
 ### Scripting
 
 `victus status --json` prints a single JSON object; failed reads are `null`
 and listed under `errors`, and the exit code is non-zero if any read failed.
+`temperatures.cpu` is `null` unless LibreHardwareMonitor runs;
+`temperatures.gpu` lists every GPU that reports a temperature.
 
 ```powershell
 PS> $s = victus status --json | ConvertFrom-Json
@@ -100,14 +135,15 @@ tested
 ```
 
 ```json
-{"version":"0.3.0","platform":{"model":"Victus by HP Gaming Laptop 16-r1xxx","board":"8C99","bios":"F.15","support":"tested"},"fan_rpm":{"cpu":2500,"gpu":3100},"gpu":{"ctgp":0,"ppab":1,"dstate":1,"throttle_c":87,"preset":"balanced"},"design_data":"E6 00 32 01 01 C8 01 06 23","errors":[]}
+{"version":"0.4.0","platform":{"model":"Victus by HP Gaming Laptop 16-r1xxx","board":"8C99","bios":"F.15","support":"tested"},"fan_rpm":{"cpu":2500,"gpu":3100},"gpu":{"ctgp":0,"ppab":1,"dstate":1,"throttle_c":87,"preset":"balanced"},"temperatures":{"cpu":null,"gpu":[{"name":"NVIDIA GeForce RTX 4070 Laptop GPU","celsius":46.0}]},"design_data":"E6 00 32 01 01 C8 01 06 23","errors":[]}
 ```
 
 ## Tray app
 
 `victus-tray.exe` puts an icon in the notification area. The disc shows the
 fan mode (blue auto, red max, purple manual), the centre shows the GPU mode
-(white balanced, yellow performance), and the tooltip shows both fan speeds.
+(white balanced, yellow performance), and the tooltip shows both fan speeds
+and the temperatures.
 The menu offers GPU Balanced / Performance, Fan Auto / Max / Manual
 (2000-5000 RPM presets), Start at login, Open log and Exit.
 
@@ -115,7 +151,9 @@ The menu offers GPU Balanced / Performance, Fan Auto / Max / Manual
 - A held fan mode is re-sent every 30 s and after resume from sleep. Fans go
   back to auto on Exit, Windows shutdown/logoff and on a panic (via 3000 RPM,
   as described under Usage).
-- Writes and errors are logged to `%LOCALAPPDATA%\victus-ctl\tray.log`.
+- Writes and errors are logged to `%LOCALAPPDATA%\victus-ctl\tray.log`
+  (moved to `tray.log.1` at 256 KB).
+- A failed periodic read shows an error only until the next read succeeds.
 - `victus-tray --dry-run` shows the full UI but never sends writes.
 - On a board other than 8C99 it does not start (unless `--dry-run` or
   `--force`); with a different BIOS version the menu shows a warning.
@@ -130,6 +168,9 @@ victus-tray --uninstall
 
 or use **Start at login** in the menu. The task points to the executable's
 current location, so install it after moving the exe to its final folder.
+`--dry-run` and `--force` given together with `--install` (in any order), or
+used to start the instance whose menu installs the task, are passed on to
+the login task.
 
 ## Footprint
 
@@ -251,8 +292,17 @@ erişmez, WinRing0 kullanmaz.
 
 ### Ne yapar
 
-- Fan hızlarını ve GPU güç modunu okur (`victus status`, betikler için
-  `victus status --json`, canlı izleme için `victus watch`).
+- Fan hızlarını, GPU güç modunu ve sıcaklıkları okur (`victus status`,
+  betikler için `victus status --json`, canlı izleme için `victus watch`).
+- Sıcaklıklar: GPU sıcaklığı ekran kartı sürücüsünden okunur (ek program
+  gerekmez). CPU sıcaklığını Windows yalnızca çekirdek sürücülerine verir;
+  victus sürücü kurmadığı için CPU sıcaklığı yalnızca
+  [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+  açıkken onun WMI arayüzünden alınır, yoksa "unavailable" yazar. BIOS'un
+  0x23 sıcaklık sorgusu bu laptopta CPU'yu göstermiyor (tam yükte de
+  48-50 °C'de kaldı), bu yüzden kullanılmaz.
+- OMEN Gaming Hub veya `victus-tray` çalışıyorsa fan/GPU komutlarından önce
+  uyarır: ikisi de aynı BIOS ayarlarını yazar ve victus'un ayarını ezebilir.
 - GPU güç modu: **Balanced** veya **Performance**.
 - Fan: **Max**, **Auto** veya **manuel hız** (CPU ve GPU fanı ayrı ayrı,
   100 RPM adımlarla, fan başına 1500-6000 RPM).
@@ -308,7 +358,11 @@ victus-tray --install
 victus-tray --uninstall
 ```
 
-Kayıt dosyası: `%LOCALAPPDATA%\victus-ctl\tray.log`.
+`--install` ile birlikte verilen `--dry-run` / `--force` oturum açılış
+görevine de aktarılır. Simgenin ipucunda fan hızları ve sıcaklıklar görünür.
+
+Kayıt dosyası: `%LOCALAPPDATA%\victus-ctl\tray.log` (256 KB'ta
+`tray.log.1` olarak saklanır).
 
 Sonuç ve hata bildirimleri için
 [issue](https://github.com/cumalibilgic/victus-ctl/issues/new/choose) açın;

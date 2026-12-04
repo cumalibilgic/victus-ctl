@@ -24,6 +24,7 @@ mod win {
     use std::time::Instant;
 
     use victus_core::gate::{Action, Gate};
+    use victus_core::sensors::{gpu_temperatures, CpuSensor};
     use victus_core::wmi::WmiTransport;
     use victus_core::{platform, Error, GpuPreset, Support, Victus};
     use victus_tray::app::{App, FanMode, FAN_HELD, MANUAL_PRESETS};
@@ -68,13 +69,27 @@ mod win {
         static APP: RefCell<Option<App<Gate<WmiTransport>>>> = const { RefCell::new(None) };
         static ICON: Cell<Option<(HICON, icon::Rgb, icon::Rgb)>> = const { Cell::new(None) };
         static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+        static CPU_SENSOR: RefCell<CpuSensor> = RefCell::new(CpuSensor::new());
     }
     static DRY_RUN: AtomicBool = AtomicBool::new(false);
+    static FORCE: AtomicBool = AtomicBool::new(false);
+
+    /// Flags this instance was started with, passed on to the login task.
+    fn start_flags() -> Vec<&'static str> {
+        [
+            ("--dry-run", DRY_RUN.load(Ordering::SeqCst)),
+            ("--force", FORCE.load(Ordering::SeqCst)),
+        ]
+        .into_iter()
+        .filter_map(|(a, on)| on.then_some(a))
+        .collect()
+    }
 
     const USAGE: &str = "victus-tray [--dry-run] [--force] [--install | --uninstall]\n\n\
         --dry-run    Show the tray, but never send BIOS writes (they are logged)\n\
         --force      Start on a board other than 8C99 (dangerous)\n\
-        --install    Start this executable at login (Task Scheduler, no UAC prompt)\n\
+        --install    Start this executable at login (Task Scheduler, no UAC prompt);\n\
+        \x20            --dry-run / --force given with it are passed on to the task\n\
         --uninstall  Remove the login task";
 
     fn message_box(text: &str, error: bool) {
@@ -84,6 +99,15 @@ mod win {
             MB_ICONINFORMATION
         };
         unsafe { MessageBoxW(None, &HSTRING::from(text), w!("victus-tray"), MB_OK | style) };
+    }
+
+    /// Reads the BIOS state, then the temperatures (outside the app borrow:
+    /// the CPU sensor may wait on another process's WMI provider).
+    fn refresh_all() {
+        with_app(|a| a.refresh());
+        let cpu = CPU_SENSOR.with(|c| c.try_borrow_mut().ok().and_then(|mut c| c.read()));
+        let gpus = gpu_temperatures();
+        with_app(|a| a.set_temps(cpu, gpus));
     }
 
     fn with_app<R>(f: impl FnOnce(&mut App<Gate<WmiTransport>>) -> R) -> Option<R> {
@@ -218,13 +242,14 @@ mod win {
     fn show_menu(hwnd: HWND) {
         // Snapshot the state, then release the borrow: TrackPopupMenu runs a
         // modal loop during which timers re-enter the window procedure.
-        let Some((fan, gpu, speeds, err, dry, autostart_cached, warning)) = with_app(|a| {
-            a.refresh();
+        refresh_all();
+        let Some((fan, gpu, speeds, temps, err, dry, autostart_cached, warning)) = with_app(|a| {
             (
                 a.fan,
                 a.gpu_preset(),
                 a.speeds,
-                a.last_error.clone(),
+                a.temps_line(),
+                a.error().map(str::to_string),
                 a.dry_run,
                 a.autostart,
                 a.platform_warning.clone(),
@@ -245,10 +270,13 @@ mod win {
                 format!("CPU {} RPM  |  GPU {} RPM", s.cpu_rpm(), s.gpu_rpm())
             });
             append(menu, 0, &rpm, false, false);
+            if let Some(t) = &temps {
+                append(menu, 0, t, false, false);
+            }
             if dry {
                 append(menu, 0, "DRY RUN: BIOS writes are not sent", false, false);
             }
-            if let Some(w) = &warning {
+            for w in warning.iter().chain(platform::conflicts(false).iter()) {
                 let w: String = w.chars().take(90).collect();
                 append(menu, 0, &format!("Warning: {w}"), false, false);
             }
@@ -345,7 +373,7 @@ mod win {
                 let r = if on {
                     autostart::uninstall()
                 } else {
-                    autostart::install()
+                    autostart::install_with(&start_flags())
                 };
                 match r {
                     Ok(()) => {
@@ -403,9 +431,7 @@ mod win {
             }
             WM_TIMER => {
                 match wp.0 {
-                    TIMER_REFRESH => {
-                        with_app(|a| a.refresh());
-                    }
+                    TIMER_REFRESH => refresh_all(),
                     TIMER_KEEPALIVE => {
                         with_app(|a| a.keepalive());
                     }
@@ -420,8 +446,8 @@ mod win {
                     with_app(|a| {
                         log::line("resume from sleep");
                         a.keepalive();
-                        a.refresh();
                     });
+                    refresh_all();
                     sync_tray(hwnd, false);
                 }
                 LRESULT(1)
@@ -467,41 +493,60 @@ mod win {
         let start = Instant::now();
         let mut dry_run = false;
         let mut force = false;
+        let (mut install, mut uninstall) = (false, false);
+        // Parse everything first, so `--install --force` and `--force --install`
+        // mean the same.
         for a in std::env::args().skip(1) {
             match a.as_str() {
                 "--dry-run" => dry_run = true,
                 "--force" => force = true,
-                "--install" => {
-                    return match autostart::install() {
-                        Ok(()) => {
-                            message_box("victus-tray will start at login (no UAC prompt).", false);
-                            0
-                        }
-                        Err(e) => {
-                            message_box(&format!("Install failed:\n{e}"), true);
-                            1
-                        }
-                    }
-                }
-                "--uninstall" => {
-                    return match autostart::uninstall() {
-                        Ok(()) => {
-                            message_box("Login task removed.", false);
-                            0
-                        }
-                        Err(e) => {
-                            message_box(&format!("Uninstall failed:\n{e}"), true);
-                            1
-                        }
-                    }
-                }
+                "--install" => install = true,
+                "--uninstall" => uninstall = true,
                 _ => {
                     message_box(USAGE, false);
                     return 2;
                 }
             }
         }
+        if install && uninstall {
+            message_box(USAGE, false);
+            return 2;
+        }
         DRY_RUN.store(dry_run, Ordering::SeqCst);
+        FORCE.store(force, Ordering::SeqCst);
+        if install {
+            let args = start_flags();
+            return match autostart::install_with(&args) {
+                Ok(()) => {
+                    let with = if args.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" with {}", args.join(" "))
+                    };
+                    message_box(
+                        &format!("victus-tray will start at login{with} (no UAC prompt)."),
+                        false,
+                    );
+                    0
+                }
+                Err(e) => {
+                    message_box(&format!("Install failed:\n{e}"), true);
+                    1
+                }
+            };
+        }
+        if uninstall {
+            return match autostart::uninstall() {
+                Ok(()) => {
+                    message_box("Login task removed.", false);
+                    0
+                }
+                Err(e) => {
+                    message_box(&format!("Uninstall failed:\n{e}"), true);
+                    1
+                }
+            };
+        }
         std::panic::set_hook(Box::new(|info| log::line(&format!("PANIC {info}"))));
 
         let machine = platform::detect();
@@ -522,7 +567,7 @@ mod win {
         }
 
         unsafe {
-            let _mutex = CreateMutexW(None, true, w!("Local\\victus-tray-single-instance"));
+            let _mutex = CreateMutexW(None, true, &HSTRING::from(platform::TRAY_MUTEX));
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 message_box("victus-tray is already running.", false);
                 return 0;
@@ -577,8 +622,11 @@ mod win {
 
             let mut app = App::new(dev, dry_run);
             app.platform_warning = platform_warning;
-            app.refresh();
             APP.with(|a| *a.borrow_mut() = Some(app));
+            refresh_all();
+            if let Some(c) = platform::conflicts(false).first() {
+                log::line(&format!("WARNING {c}"));
+            }
             sync_tray(hwnd, true);
             SetTimer(Some(hwnd), TIMER_REFRESH, REFRESH_MS, None);
 
@@ -604,6 +652,7 @@ mod win {
             // they would be released during ExitProcess under the loader lock.
             let app = APP.with(|a| a.borrow_mut().take());
             drop(app);
+            CPU_SENSOR.with(|c| *c.borrow_mut() = CpuSensor::new());
             log::line("exit: WMI connection released");
             if let Some((h, ..)) = ICON.get() {
                 let _ = DestroyIcon(h);

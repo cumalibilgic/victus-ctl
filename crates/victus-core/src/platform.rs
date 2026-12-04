@@ -108,6 +108,86 @@ pub fn detect() -> Platform {
     }
 }
 
+/// Executables of HP's OMEN Gaming Hub that write the same BIOS settings
+/// (fan and GPU modes) and can override ours.
+pub const OMEN_PROCESSES: [&str; 2] = ["OmenCap.exe", "OmenCommandCenterBackground.exe"];
+
+/// Named mutex held by a running `victus-tray`.
+pub const TRAY_MUTEX: &str = r"Local\victus-tray-single-instance";
+
+/// Other programs that also write fan / GPU settings, as a warning to show
+/// before a write. Empty if none is running.
+#[cfg(windows)]
+pub fn conflicts(include_tray: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let running = procs::running(&OMEN_PROCESSES);
+    if !running.is_empty() {
+        out.push(format!(
+            "OMEN Gaming Hub is running ({}); it also sets fan and GPU modes and may \
+             override these",
+            running.join(", ")
+        ));
+    }
+    if include_tray && procs::tray_running() {
+        out.push(
+            "victus-tray is running; if it holds a fan mode, its keep-alive overrides this one"
+                .into(),
+        );
+    }
+    out
+}
+
+#[cfg(windows)]
+mod procs {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+
+    /// Which of `names` (case-insensitive exe names) are running.
+    pub fn running(names: &[&str]) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return found;
+            };
+            let mut e = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut ok = Process32FirstW(snap, &mut e).is_ok();
+            while ok {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(260);
+                let exe = String::from_utf16_lossy(&e.szExeFile[..len]);
+                if let Some(n) = names.iter().find(|n| n.eq_ignore_ascii_case(&exe)) {
+                    if !found.iter().any(|f| f == n) {
+                        found.push(n.to_string());
+                    }
+                }
+                ok = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+        found
+    }
+
+    pub fn tray_running() -> bool {
+        let name = HSTRING::from(super::TRAY_MUTEX);
+        match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) } {
+            Ok(h) => {
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 #[cfg(windows)]
 mod reg {
     use windows::core::{w, HSTRING, PCWSTR};
@@ -180,6 +260,14 @@ mod tests {
         // that the read does not fail and the result can be classified.
         let p = detect();
         println!("detected: {p} -> {}", p.support().id());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conflict_check_runs() {
+        // Depends on the machine; only check that the process scan works.
+        println!("conflicts: {:?}", conflicts(true));
+        assert!(procs::running(&["no-such-process-victus.exe"]).is_empty());
     }
 
     #[test]

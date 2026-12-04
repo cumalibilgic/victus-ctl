@@ -1,11 +1,14 @@
 //! A snapshot of everything `victus status` reads, with a JSON rendering for
 //! scripts (`victus status --json`). Read-only: building one sends no writes,
-//! and none of its reads (0x21, 0x28, 0x2D) affects a held fan mode. The fan
-//! count (0x10) is deliberately not read: it restarts the firmware fan timeout.
+//! and none of its BIOS reads (0x21, 0x28, 0x2D) affects a held fan mode.
+//! The fan count (0x10) is deliberately not read: it restarts the firmware
+//! fan timeout. Temperatures come from Windows, not the BIOS (see
+//! [`crate::thermal`]).
 
 use crate::device::{FanSpeeds, GpuModes, Victus};
 use crate::platform::Platform;
 use crate::protocol::{Error, Transport};
+use crate::thermal::{CpuTemp, GpuTemp};
 
 /// Results of the status reads. Each read fails independently.
 #[derive(Debug, Clone)]
@@ -14,17 +17,30 @@ pub struct Status {
     pub fan_speeds: Result<FanSpeeds, Error>,
     pub gpu_modes: Result<GpuModes, Error>,
     pub design_data: Result<Vec<u8>, Error>,
+    /// From the graphics driver; empty if none reports a temperature.
+    pub gpu_temps: Vec<GpuTemp>,
+    /// Only while LibreHardwareMonitor / OpenHardwareMonitor runs.
+    pub cpu_temp: Option<CpuTemp>,
 }
 
 impl Status {
-    /// Performs every status read (0x2D, 0x21, 0x28).
+    /// Performs every BIOS status read (0x2D, 0x21, 0x28). Temperatures
+    /// are added with [`Status::with_sensors`].
     pub fn read<T: Transport>(dev: &Victus<T>, platform: Platform) -> Self {
         Self {
             platform,
             fan_speeds: dev.fan_speeds(),
             gpu_modes: dev.gpu_modes(),
             design_data: dev.system_design_data(),
+            gpu_temps: Vec::new(),
+            cpu_temp: None,
         }
+    }
+
+    pub fn with_sensors(mut self, gpu_temps: Vec<GpuTemp>, cpu_temp: Option<CpuTemp>) -> Self {
+        self.gpu_temps = gpu_temps;
+        self.cpu_temp = cpu_temp;
+        self
     }
 
     /// True if every read succeeded.
@@ -68,6 +84,25 @@ impl Status {
                 g.preset().map_or("null".into(), |p| json_str(p.id()))
             )
         });
+        let cpu = self.cpu_temp.as_ref().map_or("null".into(), |c| {
+            format!(
+                r#"{{"celsius":{:.1},"source":{}}}"#,
+                c.celsius,
+                json_str(&c.source)
+            )
+        });
+        let gpus: Vec<String> = self
+            .gpu_temps
+            .iter()
+            .map(|g| {
+                format!(
+                    r#"{{"name":{},"celsius":{:.1}}}"#,
+                    json_str(&g.name),
+                    g.celsius
+                )
+            })
+            .collect();
+        let temps = format!(r#"{{"cpu":{cpu},"gpu":[{}]}}"#, gpus.join(","));
         let design = self
             .design_data
             .as_ref()
@@ -78,7 +113,7 @@ impl Status {
             .map(|(what, e)| json_str(&format!("{what}: {e}")))
             .collect();
         format!(
-            r#"{{"version":{},"platform":{platform},"fan_rpm":{fan_rpm},"gpu":{gpu},"design_data":{design},"errors":[{}]}}"#,
+            r#"{{"version":{},"platform":{platform},"fan_rpm":{fan_rpm},"gpu":{gpu},"temperatures":{temps},"design_data":{design},"errors":[{}]}}"#,
             json_str(env!("CARGO_PKG_VERSION")),
             errors.join(",")
         )
@@ -131,7 +166,16 @@ mod tests {
             .respond(0x2D, 0, &[25, 31])
             .respond(0x21, 0, &[0, 1, 1, 87])
             .respond(0x28, 0, &[0xE6, 0x00, 0x32]);
-        let s = Status::read(&Victus::new(&m), platform());
+        let s = Status::read(&Victus::new(&m), platform()).with_sensors(
+            vec![GpuTemp {
+                name: "NVIDIA GeForce RTX 4070 Laptop GPU".into(),
+                celsius: 46.9,
+            }],
+            Some(CpuTemp {
+                celsius: 61.25,
+                source: "LibreHardwareMonitor".into(),
+            }),
+        );
         assert!(s.is_ok());
         let sent: Vec<u32> = m.requests().iter().map(|r| r.command_type()).collect();
         assert_eq!(
@@ -148,6 +192,8 @@ mod tests {
                     r#""platform":{{"model":"Victus by HP Gaming Laptop 16-r1xxx","board":"8C99","bios":"F.15","support":"tested"}},"#,
                     r#""fan_rpm":{{"cpu":2500,"gpu":3100}},"#,
                     r#""gpu":{{"ctgp":0,"ppab":1,"dstate":1,"throttle_c":87,"preset":"balanced"}},"#,
+                    r#""temperatures":{{"cpu":{{"celsius":61.2,"source":"LibreHardwareMonitor"}},"#,
+                    r#""gpu":[{{"name":"NVIDIA GeForce RTX 4070 Laptop GPU","celsius":46.9}}]}},"#,
                     r#""design_data":"E6 00 32","errors":[]}}"#
                 ),
                 env!("CARGO_PKG_VERSION")
@@ -167,6 +213,7 @@ mod tests {
         assert!(j.contains(r#""design_data":null"#), "{j}");
         assert!(j.contains(r#""support":"unsupported""#), "{j}");
         assert!(j.contains("GPU modes: BIOS returned rc=5"), "{j}");
+        assert!(j.contains(r#""temperatures":{"cpu":null,"gpu":[]}"#), "{j}");
         assert_eq!(s.errors().len(), 2);
     }
 
