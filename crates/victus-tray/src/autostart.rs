@@ -35,8 +35,17 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub fn task_xml(exe: &str, user: &str) -> String {
+/// `args` are passed to the executable at login (e.g. `--force`).
+pub fn task_xml(exe: &str, args: &[&str], user: &str) -> String {
     let (exe, user) = (xml_escape(exe), xml_escape(user));
+    let arguments = if args.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n      <Arguments>{}</Arguments>",
+            xml_escape(&args.join(" "))
+        )
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -76,7 +85,7 @@ pub fn task_xml(exe: &str, user: &str) -> String {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{exe}</Command>
+      <Command>{exe}</Command>{arguments}
     </Exec>
   </Actions>
 </Task>
@@ -94,8 +103,13 @@ fn current_user() -> Result<String, String> {
 
 /// Registers the task for the running executable and current user.
 pub fn install() -> Result<(), String> {
+    install_with(&[])
+}
+
+/// Like [`install`], starting the executable with `args`.
+pub fn install_with(args: &[&str]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate executable: {e}"))?;
-    let xml = task_xml(&exe.to_string_lossy(), &current_user()?);
+    let xml = task_xml(&exe.to_string_lossy(), args, &current_user()?);
 
     // schtasks expects UTF-16 LE with BOM for this encoding declaration.
     let mut bytes = vec![0xFF, 0xFE];
@@ -124,12 +138,21 @@ mod tests {
 
     #[test]
     fn xml_escapes_and_disables_battery_limits() {
-        let x = task_xml(r"C:\A&B\victus-tray.exe", r"PC\<me>");
+        let x = task_xml(r"C:\A&B\victus-tray.exe", &[], r"PC\<me>");
+        assert!(!x.contains("<Arguments>"));
         assert!(x.contains(r"<Command>C:\A&amp;B\victus-tray.exe</Command>"));
         assert!(x.contains(r"<UserId>PC\&lt;me&gt;</UserId>"));
         assert!(x.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(x.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(x.contains("<RunLevel>HighestAvailable</RunLevel>"));
+    }
+
+    #[test]
+    fn flags_are_passed_to_the_task() {
+        let x = task_xml(r"C:\victus-tray.exe", &["--dry-run", "--force"], r"PC\me");
+        assert!(x.contains(
+            "<Command>C:\\victus-tray.exe</Command>\n      <Arguments>--dry-run --force</Arguments>"
+        ));
     }
 }

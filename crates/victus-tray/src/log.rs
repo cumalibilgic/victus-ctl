@@ -1,5 +1,7 @@
 //! Tiny append-only log at `%LOCALAPPDATA%\victus-ctl\tray.log`.
-//! Records every BIOS write, errors and startup time. Capped at 256 KB.
+//! Records every BIOS write, errors and startup time. At 256 KB it is moved
+//! to `tray.log.1` (replacing the previous one), so the entries just before
+//! a problem survive the rotation.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -24,7 +26,11 @@ pub fn line(msg: &str) {
         let _ = fs::create_dir_all(dir);
     }
     if fs::metadata(&p).map(|m| m.len() > MAX_LEN).unwrap_or(false) {
-        let _ = fs::remove_file(&p);
+        let old = p.with_extension("log.1");
+        let _ = fs::remove_file(&old);
+        if fs::rename(&p, &old).is_err() {
+            let _ = fs::remove_file(&p);
+        }
     }
     let t = unsafe { GetLocalTime() };
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&p) {

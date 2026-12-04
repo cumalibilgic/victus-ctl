@@ -8,6 +8,8 @@
 //! - [`gate`]: a transport wrapper that reports writes and implements dry-run.
 //! - [`platform`]: board / BIOS detection, so writes are only sent where verified.
 //! - [`report`]: the `status` snapshot and its JSON form.
+//! - [`thermal`]: temperature types; `sensors` (Windows only) reads the GPU
+//!   (WDDM) and, if LibreHardwareMonitor runs, the CPU temperature.
 //! - [`mock`]: an in-memory transport for tests.
 //! - `wmi` (Windows only): the real transport over COM/WMI.
 //!
@@ -21,8 +23,12 @@ pub mod platform;
 pub mod protocol;
 pub mod report;
 #[cfg(windows)]
+pub mod sensors;
+pub mod thermal;
+#[cfg(windows)]
 pub mod wmi;
 
 pub use device::{FanSpeeds, GpuModes, GpuPreset, Victus};
 pub use platform::{Platform, Support};
 pub use protocol::{Error, OutSize, Request, Response, Transport};
+pub use thermal::{CpuTemp, GpuTemp};

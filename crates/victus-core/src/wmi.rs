@@ -22,8 +22,8 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::Variant::{
-    VariantClear, VARENUM, VARIANT, VT_ARRAY, VT_BSTR, VT_EMPTY, VT_I4, VT_NULL, VT_UI1, VT_UI4,
-    VT_UNKNOWN,
+    VariantClear, VARENUM, VARIANT, VT_ARRAY, VT_BSTR, VT_EMPTY, VT_I4, VT_NULL, VT_R4, VT_R8,
+    VT_UI1, VT_UI4, VT_UNKNOWN,
 };
 use windows::Win32::System::Wmi::{
     IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WbemLocator,
@@ -31,6 +31,7 @@ use windows::Win32::System::Wmi::{
 };
 
 use crate::protocol::{Error, Request, Response, Transport, SIGN};
+use crate::thermal::SensorRow;
 
 const NAMESPACE: &str = r"root\wmi";
 const CLASS: &str = "hpqBIntM";
@@ -121,6 +122,20 @@ impl OwnedVariant {
                 Some(v.lVal as u32)
             } else if vt == VT_UI4 {
                 Some(v.ulVal)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn as_f32(&self) -> Option<f32> {
+        let vt = self.vt();
+        unsafe {
+            let v = &self.0.Anonymous.Anonymous.Anonymous;
+            if vt == VT_R4 {
+                Some(v.fltVal)
+            } else if vt == VT_R8 {
+                Some(v.dblVal as f32)
             } else {
                 None
             }
@@ -237,53 +252,8 @@ pub struct WmiTransport {
 impl WmiTransport {
     /// Initialises COM, connects to `root\wmi` and enumerates `hpqBIntM`.
     pub fn connect() -> Result<Self, Error> {
+        let (services, com) = connect_namespace(NAMESPACE)?;
         unsafe {
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            // S_FALSE (already initialised) still needs a matching CoUninitialize;
-            // RPC_E_CHANGED_MODE does not, and COM stays usable.
-            let com = ComGuard(hr.is_ok());
-
-            if let Err(e) = CoInitializeSecurity(
-                None,
-                -1,
-                None,
-                None,
-                RPC_C_AUTHN_LEVEL_DEFAULT,
-                RPC_C_IMP_LEVEL_IMPERSONATE,
-                None,
-                EOAC_NONE,
-                None,
-            ) {
-                if e.code() != RPC_E_TOO_LATE {
-                    return Err(wmi_err("CoInitializeSecurity")(e));
-                }
-            }
-
-            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)
-                .map_err(wmi_err("CoCreateInstance(WbemLocator)"))?;
-            let services = locator
-                .ConnectServer(
-                    &BSTR::from(NAMESPACE),
-                    &BSTR::new(),
-                    &BSTR::new(),
-                    &BSTR::new(),
-                    0,
-                    &BSTR::new(),
-                    None::<&IWbemContext>,
-                )
-                .map_err(wmi_err(format!("ConnectServer({NAMESPACE})")))?;
-            CoSetProxyBlanket(
-                &services,
-                RPC_C_AUTHN_WINNT,
-                RPC_C_AUTHZ_NONE,
-                PCWSTR::null(),
-                RPC_C_AUTHN_LEVEL_CALL,
-                RPC_C_IMP_LEVEL_IMPERSONATE,
-                None,
-                EOAC_NONE,
-            )
-            .map_err(wmi_err("CoSetProxyBlanket"))?;
-
             let (object_path, instance_name) = find_instance(&services)?;
             let method_class = get_object(&services, CLASS)?;
             let data_in_class = get_object(&services, DATA_IN_CLASS)?;
@@ -329,6 +299,128 @@ impl WmiTransport {
         }
         unsafe { cache[method].SpawnInstance(0) }
             .map_err(wmi_err(format!("SpawnInstance({method} in-params)")))
+    }
+}
+
+/// Initialises COM on this thread and connects to a WMI namespace.
+fn connect_namespace(namespace: &str) -> Result<(IWbemServices, ComGuard), Error> {
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // S_FALSE (already initialised) still needs a matching CoUninitialize;
+        // RPC_E_CHANGED_MODE does not, and COM stays usable.
+        let com = ComGuard(hr.is_ok());
+
+        if let Err(e) = CoInitializeSecurity(
+            None,
+            -1,
+            None,
+            None,
+            RPC_C_AUTHN_LEVEL_DEFAULT,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            EOAC_NONE,
+            None,
+        ) {
+            if e.code() != RPC_E_TOO_LATE {
+                return Err(wmi_err("CoInitializeSecurity")(e));
+            }
+        }
+
+        let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)
+            .map_err(wmi_err("CoCreateInstance(WbemLocator)"))?;
+        let services = locator
+            .ConnectServer(
+                &BSTR::from(namespace),
+                &BSTR::new(),
+                &BSTR::new(),
+                &BSTR::new(),
+                0,
+                &BSTR::new(),
+                None::<&IWbemContext>,
+            )
+            .map_err(wmi_err(format!("ConnectServer({namespace})")))?;
+        CoSetProxyBlanket(
+            &services,
+            RPC_C_AUTHN_WINNT,
+            RPC_C_AUTHZ_NONE,
+            PCWSTR::null(),
+            RPC_C_AUTHN_LEVEL_CALL,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            EOAC_NONE,
+        )
+        .map_err(wmi_err("CoSetProxyBlanket"))?;
+        Ok((services, com))
+    }
+}
+
+/// A read-only WQL connection to another namespace (used for hardware
+/// monitors' sensors, see [`crate::sensors::CpuSensor`]).
+pub struct WmiQuery {
+    services: IWbemServices,
+    // Declared last: released after `services`.
+    _com: ComGuard,
+}
+
+/// Upper bound for one enumeration step, so a hung provider cannot block
+/// the tray's message loop for long.
+const QUERY_TIMEOUT_MS: i32 = 2_000;
+
+impl WmiQuery {
+    pub fn connect(namespace: &str) -> Result<Self, Error> {
+        let (services, com) = connect_namespace(namespace)?;
+        Ok(Self {
+            services,
+            _com: com,
+        })
+    }
+
+    /// Runs a WQL query and returns the matching objects.
+    fn query(&self, wql: &str) -> Result<Vec<IWbemClassObject>, Error> {
+        let en: IEnumWbemClassObject = unsafe {
+            self.services.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from(wql),
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                None::<&IWbemContext>,
+            )
+        }
+        .map_err(wmi_err(format!("ExecQuery({wql})")))?;
+        let mut out = Vec::new();
+        loop {
+            let mut objs = [None];
+            let mut returned = 0u32;
+            let hr = unsafe { en.Next(QUERY_TIMEOUT_MS, &mut objs, &mut returned) };
+            if hr.is_err() {
+                return Err(Error::Transport {
+                    context: format!("enumerating {wql}"),
+                    hresult: Some(hr.0),
+                });
+            }
+            match objs[0].take() {
+                Some(o) if returned == 1 => out.push(o),
+                // WBEM_S_FALSE: no more objects; WBEM_S_TIMEDOUT: give up.
+                _ => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every `Sensor` with `SensorType = 'Temperature'` (LibreHardwareMonitor
+    /// / OpenHardwareMonitor schema).
+    pub fn temperature_sensors(&self) -> Result<Vec<SensorRow>, Error> {
+        let objs = self
+            .query("SELECT Name, Identifier, Value FROM Sensor WHERE SensorType = 'Temperature'")?;
+        Ok(objs
+            .iter()
+            .filter_map(|o| {
+                Some(SensorRow {
+                    name: get(o, "Name").ok()?.as_string()?,
+                    identifier: get(o, "Identifier").ok()?.as_string()?,
+                    value: get(o, "Value").ok()?.as_f32()?,
+                })
+            })
+            .collect())
     }
 }
 

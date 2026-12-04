@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use victus_core::device::{FAN_RELEASE_RPM, FIRMWARE_FAN_TIMEOUT_S};
 use victus_core::gate::{Action, Gate};
 use victus_core::report::{hex, Status};
+use victus_core::sensors::{gpu_temperatures, CpuSensor};
 use victus_core::wmi::WmiTransport;
-use victus_core::{platform, Error, GpuPreset, Request, Support, Victus};
+use victus_core::{platform, CpuTemp, Error, GpuPreset, GpuTemp, Request, Support, Victus};
 
 use crate::ctrl;
 
@@ -27,6 +28,9 @@ const TIMEOUT_TEST_LIMIT: u64 = 600;
 /// an untested BIOS; refuses an unsupported board unless `force` (or a dry
 /// run, which sends no writes).
 pub fn platform_allows_writes(dry_run: bool, force: bool) -> bool {
+    for c in platform::conflicts(true) {
+        eprintln!("warning: {c}.");
+    }
     let p = platform::detect();
     let Some(warning) = p.warning() else {
         return true;
@@ -94,6 +98,24 @@ fn fmt_speeds(dev: &Dev) -> String {
     }
 }
 
+/// e.g. `CPU 61.2 °C, GPU 46.9 °C`; `None` if nothing reports a temperature.
+fn fmt_temps(cpu: Option<&CpuTemp>, gpus: &[GpuTemp]) -> Option<String> {
+    let mut parts: Vec<String> = cpu
+        .map(|c| format!("CPU {:.1} °C", c.celsius))
+        .into_iter()
+        .collect();
+    let many = gpus.len() > 1;
+    for (i, g) in gpus.iter().enumerate() {
+        let label = if many {
+            format!("GPU{}", i + 1)
+        } else {
+            "GPU".into()
+        };
+        parts.push(format!("{label} {:.1} °C", g.celsius));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 fn fail(what: &str, e: Error) -> ExitCode {
     eprintln!("error: {what}: {e}");
     ExitCode::FAILURE
@@ -124,7 +146,8 @@ pub fn status(json: bool) -> ExitCode {
     let Ok(dev) = connect_with(false, json) else {
         return ExitCode::FAILURE;
     };
-    let st = Status::read(&dev, platform::detect());
+    let st = Status::read(&dev, platform::detect())
+        .with_sensors(gpu_temperatures(), CpuSensor::new().read());
     let code = if st.is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -141,6 +164,9 @@ pub fn status(json: bool) -> ExitCode {
     line("Machine", st.platform.to_string());
     if let Some(w) = st.platform.warning() {
         line("Warning", w);
+    }
+    for c in platform::conflicts(true) {
+        line("Warning", c);
     }
     line(
         "Fan speed",
@@ -168,6 +194,22 @@ pub fn status(json: bool) -> ExitCode {
         })),
     );
     line(
+        "CPU temp",
+        st.cpu_temp.as_ref().map_or(
+            "unavailable (needs LibreHardwareMonitor running, see README)".into(),
+            |c| format!("{:.1} °C  (from {})", c.celsius, c.source),
+        ),
+    );
+    if st.gpu_temps.is_empty() {
+        line(
+            "GPU temp",
+            "unavailable (driver reports none, or GPU asleep)".into(),
+        );
+    }
+    for g in &st.gpu_temps {
+        line("GPU temp", format!("{:.1} °C  ({})", g.celsius, g.name));
+    }
+    line(
         "Design data",
         or_err(st.design_data.as_ref().map(|d| hex(d))),
     );
@@ -188,13 +230,16 @@ pub fn watch(every: Duration) -> ExitCode {
         every.as_secs()
     );
     let start = Instant::now();
+    let mut cpu = CpuSensor::new();
     loop {
         let gpu = match dev.gpu_modes() {
             Ok(g) => g.preset().map_or("unknown", |p| p.id()).to_string(),
             Err(e) => format!("ERROR {e}"),
         };
+        let temps = fmt_temps(cpu.read().as_ref(), &gpu_temperatures())
+            .map_or(String::new(), |t| format!("  |  {t}"));
         println!(
-            "[{:>5} s] {}  |  GPU {gpu}",
+            "[{:>5} s] {}  |  GPU {gpu}{temps}",
             start.elapsed().as_secs(),
             fmt_speeds(&dev)
         );
@@ -351,7 +396,7 @@ pub fn fan_hold(mode: Hold, limit: Option<Duration>, dry_run: bool) -> ExitCode 
     loop {
         let step = match limit {
             Some(d) if start.elapsed() >= d => break,
-            Some(d) => RPM_PRINT.min(d - start.elapsed()),
+            Some(d) => RPM_PRINT.min(d.saturating_sub(start.elapsed())),
             None => RPM_PRINT,
         };
         if !ctrl::sleep_unless_stopped(step) {
